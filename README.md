@@ -1,16 +1,20 @@
-# my_python 使用文档
+# python-tools 使用文档（原 my_python）
 
-`my_python` 是仓库 `E:\code` 下的 Python 工作区，包含两大核心：
+本仓库从原 `code` 单体仓库拆分独立（原 `my_python` 提升到仓库根，保留 git 历史），包含两大核心：
 
 - **ptools**：统一 CLI + HTTP 命令桥，集成 CAD、LLM、PDF 等自动化工具（Blender / UE 的 mod 制作工具已拆分到独立仓库 `mod-making`）
 - **game_buddy**：游戏陪玩助手（通义看图 + 文本 LLM + TTS 语音）
+
+随仓库一起迁入的根目录配套件：`g.bat` / `run_game_buddy.py`（陪玩入口）、`say.bat` / `gsv_lite.bat` /
+`desktop_subtitle.py`（语音与桌面字幕）、`third_party/GPT-SoVITS/`（TTS 上游源码，运行时模型不入库）、
+`PA_AGENT_DEPLOY.md`（PA_Agent 部署笔记）。
 
 ---
 
 ## 目录结构
 
 ```
-my_python/
+python-tools/
 ├── setup_venv.ps1          # 创建 .venv 并安装依赖（推荐）
 ├── setup_venv.bat          # 同上，CMD 入口
 ├── requirements.txt        # 日常依赖（命令桥 + 常用命令）
@@ -24,6 +28,7 @@ my_python/
 │   ├── cad_server/         # AutoCAD COM
 │   ├── my_llm/             # LLM 对话与记忆
 │   └── pdf_server/         # PDF 工具
+├── third_party/GPT-SoVITS/ # TTS 上游源码（vendor）
 └── infinityfree_website/   # 猫娘 Web 站点相关（PHP）
 ```
 
