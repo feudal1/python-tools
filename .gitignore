@@ -68,3 +68,13 @@ my_python/ptools/gpt-sovits-train/**/*.log
 my_python/ptools/gpt-sovits-train/logs/
 my_python/ptools/gpt-sovits-train/pretrained_models/
 my_python/ptools/gpt-sovits-train/output/
+# TTS 训练素材与模型（amatsukaze 天酱语音，不入库）
+ptools/tts/*.mp3
+ptools/tts/*.wav
+ptools/tts/*.pth
+ptools/tts/amatsukaze_train/
+ptools/tts/amatsukaze_ckpt/
+ptools/tts/amatsukaze_wav/
+# GPT-SoVITS 运行时模型
+third_party/GPT-SoVITS/*.pth
+third_party/GPT-SoVITS/**/*.pth
