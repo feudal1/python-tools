@@ -75,6 +75,7 @@ ptools/tts/*.pth
 ptools/tts/amatsukaze_train/
 ptools/tts/amatsukaze_ckpt/
 ptools/tts/amatsukaze_wav/
+ptools/tts/amatsukaze_data/
 # GPT-SoVITS 运行时模型
 third_party/GPT-SoVITS/*.pth
 third_party/GPT-SoVITS/**/*.pth
