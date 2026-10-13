@@ -39,3 +39,15 @@
 改 `script.json`（章节/双语句子/QUOTES 句号映射）→ `tts_batch.py` → `stretch_atempo.py`
 → `make_video.py`。只做中文版就把 sentences 写成纯字符串。
 
+## 韩语课（2026-10-13 起，首部：serve_people《为人民服务》）
+
+- 讲稿句对改 `{"ko": 朗读, "zh": 字幕}`，朗读用**佩丽卡**（终末地韩语 CV 柳惠知，
+  `ptools/tts/perlica_ckpt/`，训练见 `ptools/tts/TRAINING.md`）
+- `serve_people/tts_batch.py` 不走 gsv_tts（LangSegment 自动断语言未验收），直接
+  `inference_webui.get_tts_wav` 显式「韩文」标签，跑 python-tools `.venv`
+  （韩语 G2P + CUDA torch 都在那边）；参照音 `perlica_wav/11_精英化晋升3.wav`
+- 韩语语速 ≈ **5.2 字/s**（去空格字符；日语 5.0、中文 4.4）；阿拉伯数字会过不了
+  韩语 G2P，年份一律写成谚文（천구백사십사 년）
+- `make_video.py` credit 行谚文分段用 malgun.ttf（雅黑无谚文字形会出方块），
+  `_text_mixed_center` 已参数化，中文字幕/金句卡不受影响
+
