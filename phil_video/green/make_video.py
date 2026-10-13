@@ -193,15 +193,18 @@ def write_ass(script: dict, ch: dict) -> Path:
         b = next(x for x in ch["items"] if x["si"] == si_end)
         return a["start"], b["end"] + 0.25
 
-    def _formula_fs(text: str, style: str) -> int:
-        # 公式卡按长度自适应字号（板书级大字）：带 \N 手动换行的按行宽给大字
-        if style == "Formula":
-            if "\\N" in text:
-                return 96
-            return 104 if len(text) <= 26 else (88 if len(text) <= 36 else 72)
-        if "\\N" in text:
-            return 76
-        return 76 if len(text) <= 16 else (66 if len(text) <= 26 else 56)
+    def _fit_formula_size(text: str, style: str) -> int:
+        # 用真实字体量宽，从大到小取第一个能放进的字号（内容宽 ≤1560px）
+        fname = "cambria.ttc" if style == "Formula" else "msyh.ttc"
+        ls = text.split("\\N")
+        ladder = [150, 140, 130, 120, 110, 100, 90] if style == "Formula" else [120, 110, 100, 90, 80]
+        if len(ls) > 1:  # 多行块限高，避免顶到章节头
+            ladder = [s for s in ladder if s <= 130]
+        for size in ladder:
+            f = _font(fname, size)
+            if max(f.getlength(ln) for ln in ls) <= 1560:
+                return size
+        return ladder[-1]
 
     for ev in script.get("quotes", []):
         if ev["no"] != ch["no"]:
@@ -209,7 +212,7 @@ def write_ass(script: dict, ch: dict) -> Path:
         a, b = window(ev)
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},Quote,,0,0,0,,"
-            f"{{\\fad(300,320)\\an5\\pos(960,670)\\fsp8}}「{ev['text']}」"
+            f"{{\\fad(300,320)\\an5\\pos(960,690)\\fsp8}}「{ev['text']}」"
         )
     # 公式板书：章首即挂出，一直保持到下一个公式接替（不再闪现消失）
     fmls = sorted(
@@ -224,10 +227,11 @@ def write_ass(script: dict, ch: dict) -> Path:
         else:
             b = ev_end
         style = "FormulaC" if _has_cjk(ev["text"]) else "Formula"
-        fs = _formula_fs(ev["text"], style)
+        fs = _fit_formula_size(ev["text"], style)
+        y = 500 if "\\N" not in ev["text"] else 530
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},{style},,0,0,0,,"
-            f"{{\\fad(260,60)\\an5\\pos(960,500)\\fs{fs}\\fsp3}}{ev['text']}"
+            f"{{\\fad(260,60)\\an5\\pos(960,{y})\\fs{fs}\\fsp3}}{ev['text']}"
         )
     out = SUBS_DIR / f"chap_{ch['no']}.ass"
     out.write_text("\n".join(lines), encoding="utf-8-sig")
