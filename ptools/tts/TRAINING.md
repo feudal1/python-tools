@@ -10,6 +10,18 @@
   `GPT_SoVITS/pretrained_models/fast_langdetect/` 缓存目录存在（mkdir 即可）；
   amatsukaze 走 inference_webui 时参照音须 3~10s（Sec1 1.4s 会被拦，用 181-Intro 7.5s）
 
+### 「洗」数据实验（2026-10-13，全部负结果，别再重试）
+针对"把脏数据洗回训练集"试了四条路，结论是**这批韩语配音的噪声洗不掉**：
+1. **DeepFilterNet3**（pip deepfilternet，权重 ghproxy.net 拉的 zip）:
+   干净条不伤（99→99dB）、轻度底噪略好（42→46dB）、battle 条无效（8→10dB）。
+   踩坑: df 包 import 需 shim `torchaudio.backend.common.AudioMetaData`（torchaudio 2.11 已删）
+2. **MDX 人声分离**（audio-separator pip 包 + UVR-MDX-NET-Voc_FT.onnx，HF 走 hf-mirror）:
+   **负优化**——干净条 99→57dB（模型对纯人声加处理伪影），battle 条纹丝不动（8→8dB）
+3. **手写 MDX 推理**（`mdx_wash.py`，TorchScript 权重直接加载）: 同样负优化，
+   留作工具备用；关键坑: STFT 频 bin 3073 要裁到 3072（丢 Nyquist）、短条补齐 4×256 帧
+4. **去混响**（UVR-DeEcho-DeReverb.pth）: 无效果（RMS 完全不变）——这批录音本身没有混响
+- 战斗语音的 SFX 与人声同源同谱，分离/降噪模型都无能为力；**90dB 严过滤（v3）即最优**
+
 ## ✅ 佩丽卡（韩语）v2 重训完成（2026-10-13 晚，质检过滤版）
 - **v1 问题**: 合成噪音大——84 条里混着 28 条带游戏内音效的战斗/动作语音
   （底噪 SNR 8~37dB）和超短吼声（<1.5s），模型把噪声学进去了
