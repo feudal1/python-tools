@@ -17,7 +17,9 @@ TTS = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(TTS, "perlica_kr")
 WAV = os.path.join(TTS, "perlica_wav")
 DATA = os.path.join(TTS, "perlica_data")
-MIN_SNR_DB = 40.0   # 10% 分位底噪 vs 90% 分位语音
+MIN_SNR_DB = 90.0   # 10% 分位底噪 vs 90% 分位语音。v3 提到 90：40dB 门槛建的 v2 仍被用户判
+                    # 定噪音大（40-69dB 段的轻度底噪/混响尾也被学了）；≥90dB=数字静音底噪，
+                    # 与天津风数据同级。过滤后 36 条 / 11.8 分钟，数据量仍充足
 MIN_DUR = 1.5       # 秒；战斗短促吼声既短又脏
 os.makedirs(WAV, exist_ok=True)
 os.makedirs(DATA, exist_ok=True)

@@ -44,7 +44,7 @@ VENV_PY = sys.executable
 EXP = "perlica"
 VERSION = os.environ.get("GSV_VERSION", "v2ProPlus")
 LIST = DATA / "name2text.list"
-N_ROWS = 56  # 84 条里质检过滤后保留的干净条数（SNR≥40dB 且 ≥1.5s，见 prep_perlica.py）
+N_ROWS = 36  # 84 条里质检过滤后保留的干净条数（v3: SNR≥90dB 且 ≥1.5s，见 prep_perlica.py）
 EPOCHS = int(os.environ.get("GSV_EPOCHS", "30"))
 SAVE_EVERY = 5
 BATCH = int(os.environ.get("GSV_BATCH", "4"))  # 显存吃紧(比如游戏占用)可 GSV_BATCH=2

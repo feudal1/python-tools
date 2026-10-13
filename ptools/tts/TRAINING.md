@@ -1,5 +1,15 @@
 # TTS 模型训练（GPT-SoVITS）· 使用说明（跨机器）
 
+## ✅ 佩丽卡（韩语）v3 重训完成（2026-10-13 深夜，90dB 严过滤版）
+- **v2 仍被判噪音大**: 40dB 门槛建的 56 条里有 17 条落在 40-69dB（轻度底噪/混响尾），
+  模型照样学了。提到 **SNR≥90dB**（数字静音底噪，与天津风数据同级）→ **36 条 / 11.8 分钟**
+- 对比试听样本（同推理路径同参数，`test_amatsukaze.py` / `test_perlica.py` 生成）:
+  `ptools/tts/amatsukaze_ft_test.wav`（干净基准） vs `ptools/tts/perlica_ft_test.wav`（当前模型）
+- v3 产物: `perlica-e30.ckpt` + `perlica_e30_s930.pth`
+- 推理环境补遗: fast_langdetect 首跑会要求
+  `GPT_SoVITS/pretrained_models/fast_langdetect/` 缓存目录存在（mkdir 即可）；
+  amatsukaze 走 inference_webui 时参照音须 3~10s（Sec1 1.4s 会被拦，用 181-Intro 7.5s）
+
 ## ✅ 佩丽卡（韩语）v2 重训完成（2026-10-13 晚，质检过滤版）
 - **v1 问题**: 合成噪音大——84 条里混着 28 条带游戏内音效的战斗/动作语音
   （底噪 SNR 8~37dB）和超短吼声（<1.5s），模型把噪声学进去了
