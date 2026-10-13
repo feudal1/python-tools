@@ -1,5 +1,25 @@
 # TTS 模型训练（GPT-SoVITS）· 使用说明（跨机器）
 
+## ✅ 佩丽卡（韩语）v2 重训完成（2026-10-13 晚，质检过滤版）
+- **v1 问题**: 合成噪音大——84 条里混着 28 条带游戏内音效的战斗/动作语音
+  （底噪 SNR 8~37dB）和超短吼声（<1.5s），模型把噪声学进去了
+- **v2 修复**: `prep_perlica.py` 加质检过滤（滑动 50ms 窗 RMS，10%/90% 分位估 SNR），
+  只留 SNR≥40dB 且 ≥1.5s 的 **56 条 / 13.6 分钟**（对齐天津风全干净的数据标准），
+  剔除清单 `perlica_dropped.txt` 留档
+- **换源结论（fz.wiki / warfarin.wiki，都不用换）**:
+  - `https://www.fz.wiki/wiki/干员/佩丽卡` 的韩语音频（`https://voice.fz.wiki/79712628085ef35f/<行hash>.wav`，
+    语言=URL 第一段目录，表格文本恒为中文只有音频切语言）与 skland 的韩语文件**字节级相同**
+  - `https://warfarin.wiki/cn/operators/perlica`（服务端渲染，音频是游戏原生资源
+    `https://static.warfarin.wiki/v3/audio/kr/char/chr_0004_pelica/chr_0004_pelica_<事件>.mp3`，
+    84 行场景→事件映射入库 `wf_voice_rows.json`）的韩语战斗语音 SNR 与 skland **逐条一致**
+    （小队激励2 均 8dB、战技1 均 16dB、更换武器 均 15dB）
+  - 即三家挂的都是同一批官方韩语配音提取文件，「噪音」是配音本身带的（战斗语音含效果音），
+    换源不会更干净；**质检过滤才是正解**（v2）
+- v2 训练坑：① 显存碎片（batch1 在 7.2GB 上限内 OOM）→ `PYTORCH_CUDA_ALLOC_CONF=
+  expandable_segments:True`（train_perlica.py 默认设）；② 断点续训被 torch 新默认
+  `weights_only=True` 挡住（ckpt 存了 WindowsPath）→ s1_train.py 补丁 5 加
+  `trainer.fit(..., weights_only=False)`
+
 ## ✅ 佩丽卡（韩语）训练完成（2026-10-13，本机 GPU RTX 4060 Ti）
 - 数据: 森空岛终末地 WIKI 佩丽卡（gameEntryId=5）韩语语音 84 条（柳惠知 CV），共 862.5s ≈ 14.4 分钟
   - 抓取方式: wiki 是 SPA 且 `zonai.skland.com/web/v1/wiki/item/info` 接口要设备签名头，
@@ -92,7 +112,8 @@ cd my_python
 4. `GPT_SoVITS/tools/my_utils.py` —— gradio 改为可选导入（纯训练环境不需要为了 UI 告警装整个 gradio）。
 5. `GPT_SoVITS/s1_train.py` —— Windows 单卡 CUDA 不再强制 DDP(gloo)（首个 batch 原生崩溃
    0xC0000005），strategy=auto 单设备直跑；另读 `GSV_MEM_FRACTION` 设 `set_per_process_memory_fraction`
-   显存上限，防止训练吃满整卡把游戏/桌面挤死（2026-10-13 死机教训）。
+   显存上限，防止训练吃满整卡把游戏/桌面挤死（2026-10-13 死机教训）；
+   `trainer.fit` 加 `weights_only=False`（断点续训反序列化 WindowsPath 需要）。
 6. `GPT_SoVITS/AR/data/bucket_sampler.py` —— `dist.get_world_size()/get_rank()` 加 `dist.is_initialized()`
    守护，非分布式单进程也能构造 sampler（配合补丁 5）。
 7. `GPT_SoVITS/s2_train.py` —— 同补丁 5：Windows 单卡 CUDA 跳过 mp.spawn + init_process_group +

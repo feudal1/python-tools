@@ -44,7 +44,7 @@ VENV_PY = sys.executable
 EXP = "perlica"
 VERSION = os.environ.get("GSV_VERSION", "v2ProPlus")
 LIST = DATA / "name2text.list"
-N_ROWS = 84
+N_ROWS = 56  # 84 条里质检过滤后保留的干净条数（SNR≥40dB 且 ≥1.5s，见 prep_perlica.py）
 EPOCHS = int(os.environ.get("GSV_EPOCHS", "30"))
 SAVE_EVERY = 5
 BATCH = int(os.environ.get("GSV_BATCH", "4"))  # 显存吃紧(比如游戏占用)可 GSV_BATCH=2
@@ -84,8 +84,10 @@ def _base_env():
     )
     env["is_half"] = "False"
     env.setdefault("_CUDA_VISIBLE_DEVICES", "0")
-    # GPU 训练限制显存占比，避免吃满整卡把游戏/桌面挤死（2026-10-13 实测死机教训）
+    # GPU 训练限制显存占比，避免吃满整卡把游戏/桌面挤死（2026-10-13 实测死机教训）；
+    # expandable_segments 消除分配器碎片——batch1 在 7.2GB 上限内仍会因 ~1GB 碎片 OOM
     env.setdefault("GSV_MEM_FRACTION", "0.45")
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     return env
 
 

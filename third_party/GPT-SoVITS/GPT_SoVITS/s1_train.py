@@ -150,7 +150,9 @@ def main(args):
     except Exception:
         ckpt_path = None
     print("ckpt_path:", ckpt_path)
-    trainer.fit(model, data_module, ckpt_path=ckpt_path)
+    # weights_only=False：断点续训时 lightning 默认 weights_only=True 无法反序列化
+    # ckpt 里的 pathlib.WindowsPath（output_dir），resume 直接 UnpicklingError
+    trainer.fit(model, data_module, ckpt_path=ckpt_path, weights_only=False)
 
 
 # srun --gpus-per-node=1 --ntasks-per-node=1 python train.py --path-to-configuration configurations/default.yaml
