@@ -194,15 +194,15 @@ def write_ass(script: dict, ch: dict) -> Path:
         return a["start"], b["end"] + 0.25
 
     def _fit_formula_size(text: str, style: str) -> int:
-        # 用真实字体量宽，从大到小取第一个能放进的字号（内容宽 ≤1560px）
+        # 用真实字体量宽，从大到小取第一个能放进的字号（内容宽 ≤1780px，近乎全幅）
         fname = "cambria.ttc" if style == "Formula" else "msyh.ttc"
         ls = text.split("\\N")
-        ladder = [150, 140, 130, 120, 110, 100, 90] if style == "Formula" else [120, 110, 100, 90, 80]
+        ladder = [170, 160, 150, 140, 130, 120] if style == "Formula" else [140, 130, 120, 110, 100]
         if len(ls) > 1:  # 多行块限高，避免顶到章节头
-            ladder = [s for s in ladder if s <= 130]
+            ladder = [s for s in ladder if s <= 150] if style == "Formula" else [s for s in ladder if s <= 130]
         for size in ladder:
             f = _font(fname, size)
-            if max(f.getlength(ln) for ln in ls) <= 1560:
+            if max(f.getlength(ln) for ln in ls) <= 1780:
                 return size
         return ladder[-1]
 
@@ -228,7 +228,7 @@ def write_ass(script: dict, ch: dict) -> Path:
             b = ev_end
         style = "FormulaC" if _has_cjk(ev["text"]) else "Formula"
         fs = _fit_formula_size(ev["text"], style)
-        y = 500 if "\\N" not in ev["text"] else 530
+        y = 500 if "\\N" not in ev["text"] else 545
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},{style},,0,0,0,,"
             f"{{\\fad(260,60)\\an5\\pos(960,{y})\\fs{fs}\\fsp3}}{ev['text']}"
