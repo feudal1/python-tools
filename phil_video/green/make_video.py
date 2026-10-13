@@ -162,8 +162,8 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Sub,Microsoft YaHei,46,&H00FFFFFF,&H00FFFFFF,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.6,2.0,2,200,200,66,1
 Style: Quote,KaiTi,72,&H007EC2E3,&H007EC2E3,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,2.2,2.6,5,120,120,0,1
-Style: Formula,Cambria Math,58,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.8,2.4,5,120,120,0,1
-Style: FormulaC,Microsoft YaHei,44,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.6,2.0,5,120,120,0,1
+Style: Formula,Cambria Math,80,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.8,2.4,5,120,120,0,1
+Style: FormulaC,Microsoft YaHei,56,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.6,2.0,5,120,120,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -193,6 +193,14 @@ def write_ass(script: dict, ch: dict) -> Path:
         b = next(x for x in ch["items"] if x["si"] == si_end)
         return a["start"], b["end"] + 0.25
 
+    def _formula_fs(text: str, style: str) -> int:
+        # 公式卡按长度自适应字号：带 \N 手动换行的按整块短句给大字
+        if style == "Formula":
+            if "\\N" in text or len(text) <= 26:
+                return 84
+            return 72 if len(text) <= 36 else 62
+        return 64 if len(text) <= 16 else (56 if len(text) <= 24 else 48)
+
     for ev in script.get("quotes", []):
         if ev["no"] != ch["no"]:
             continue
@@ -206,9 +214,10 @@ def write_ass(script: dict, ch: dict) -> Path:
             continue
         a, b = window(ev)
         style = "FormulaC" if _has_cjk(ev["text"]) else "Formula"
+        fs = _formula_fs(ev["text"], style)
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},{style},,0,0,0,,"
-            f"{{\\fad(260,280)\\an5\\pos(960,505)\\fsp3}}{ev['text']}"
+            f"{{\\fad(260,280)\\an5\\pos(960,505)\\fs{fs}\\fsp3}}{ev['text']}"
         )
     out = SUBS_DIR / f"chap_{ch['no']}.ass"
     out.write_text("\n".join(lines), encoding="utf-8-sig")
