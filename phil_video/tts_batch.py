@@ -45,6 +45,7 @@ def main(limit_chapter: int | None = None) -> None:
     manifest = (
         json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
     )
+    manifest.pop("_stretched", None)  # 新一轮合成后允许重新校准拉伸
 
     def save_manifest() -> None:
         mf.write_text(
@@ -55,6 +56,7 @@ def main(limit_chapter: int | None = None) -> None:
         if limit_chapter is not None and ci >= limit_chapter:
             break
         for si, sent in enumerate(ch["sentences"]):
+            sent = sent["ja"] if isinstance(sent, dict) else sent  # 日语朗读，中文只做字幕
             key = f"{ch['no']}_{si:02d}"
             wav = AUDIO_DIR / f"{key}.wav"
             if wav.exists() and key in manifest and manifest[key]["text"] == sent:

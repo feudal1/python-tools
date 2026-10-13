@@ -116,7 +116,7 @@ def card_bg(kind: str) -> Path:
         f2 = _font("msyh.ttc", 42)
         _text_sh(d, (960, 545), "阿尔贝·加缪 · 荒诞与反抗 · 十分钟细读", f2, (190, 183, 160, 255), anchor="mm")
         f3 = _font("msyh.ttc", 27)
-        _text_sh(d, (960, 640), "朗读 · 天津风（GPT-SoVITS 本地合成）", f3, (120, 128, 150, 255), anchor="mm")
+        _text_sh(d, (960, 640), "日本語ナレーション · 天津風（GPT-SoVITS）｜中文字幕", f3, (120, 128, 150, 255), anchor="mm")
         d.rectangle((870, 705, 1050, 708), fill=(201, 169, 97, 200))
     else:
         f1 = _font("simkai.ttf", 92)
@@ -182,10 +182,16 @@ Style: Quote,KaiTi,72,&H007EC2E3,&H007EC2E3,&H96000000,&H96000000,0,0,0,0,100,10
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    script = json.loads((ROOT / "script.json").read_text(encoding="utf-8"))
+    zh = {
+        f"{c['no']}_{i:02d}": (s["zh"] if isinstance(s, dict) else s)
+        for c in script["chapters"]
+        for i, s in enumerate(c["sentences"])
+    }
     lines = [header]
     for it in ch["items"]:
         key = f"{ch['no']}_{it['si']:02d}"
-        text = manifest[key]["text"].replace("\n", " ")
+        text = zh[key].replace("\n", " ")
         lines.append(
             f"Dialogue: 0,{_ts(it['start'])},{_ts(it['end'] + 0.06)},Sub,,0,0,0,,{{\\fad(120,70)}}{text}"
         )
