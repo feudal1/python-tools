@@ -1,0 +1,91 @@
+"""佩丽卡韩语模型合成验收：用微调产物合成一段韩语，输出 perlica_ft_test.wav。
+
+参考音频用训练集里的短句（32kHz perlica_wav/），语言标记"韩文"（all_ko）。
+用法: python test_perlica.py  （在 python-tools 根目录跑，或任意目录均可）
+"""
+import os
+import sys
+from pathlib import Path
+
+TTS = Path(__file__).resolve().parent
+REPO = TTS.resolve().parents[1] / "third_party" / "GPT-SoVITS"
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "GPT_SoVITS"))
+os.environ.setdefault("is_half", "False")
+# 底模在 ~/.cache/gsv/，inference_webui 默认找 REPO/GPT_SoVITS/pretrained_models/，用环境变量指过去
+CACHE = Path(os.environ.get("GSV_CACHE", str(Path.home() / ".cache" / "gsv")))
+os.environ.setdefault("cnhubert_base_path", str(CACHE / "chinese-hubert-base"))
+os.environ.setdefault("bert_path", str(CACHE / "chinese-roberta-wwm-ext-large"))
+# inference_webui 在 import 时就会按 gpt_path/sovits_path 加载默认权重，提前指定成微调产物；
+# sv.py 等模块用相对 cwd 的路径找模型，进程必须在 REPO 根目录跑
+def _pick_latest(paths):
+    """按文件名里的数字（e30 > e5）取最新，避免字典序把 e5 排最后。"""
+    import re
+
+    def key(p):
+        m = re.search(r"e(\d+)", p.stem)
+        return int(m.group(1)) if m else 0
+
+    return max(paths, key=key)
+
+
+_gpt = _pick_latest(list((TTS / "perlica_ckpt").glob("perlica-e*.ckpt")))
+_sov = _pick_latest(list((TTS / "perlica_ckpt").glob("perlica_e*_s*.pth")))
+os.environ.setdefault("gpt_path", str(_gpt))
+os.environ.setdefault("sovits_path", str(_sov))
+os.chdir(REPO)
+
+import soundfile as sf  # noqa: E402
+
+from GPT_SoVITS.inference_webui import (  # noqa: E402
+    change_gpt_weights,
+    change_sovits_weights,
+    get_tts_wav,
+)
+
+GPT_CKPT = TTS / "perlica_ckpt" / "perlica-e30.ckpt"
+SOVITS_CKPT = TTS / "perlica_ckpt" / "perlica_e30_s1620.pth"
+REF_WAV = TTS / "perlica_wav" / "11_精英化晋升3.wav"  # 5.5s，需在 3~10s 范围内
+REF_TEXT = "계속 날 믿어줘서 고마워... 관리자, 절대 네 기대를 저버리지 않을게."
+TARGET = "관리자, 오늘도 좋은 바람이 불고 있어. 함께 나아가자."
+OUT = TTS / "perlica_ft_test.wav"
+
+
+def _pick_latest(paths):
+    """按文件名里的数字（e30 > e5）取最新，避免字典序把 e5 排最后。"""
+    import re
+
+    def key(p):
+        m = re.search(r"e(\d+)", p.stem)
+        return int(m.group(1)) if m else 0
+
+    return max(paths, key=key)
+
+
+def main() -> int:
+    gpt = _pick_latest(list((TTS / "perlica_ckpt").glob("perlica-e*.ckpt")))
+    sovits = _pick_latest(list((TTS / "perlica_ckpt").glob("perlica_e*_s*.pth")))
+    print("GPT   :", gpt)
+    print("SoVITS:", sovits)
+    change_gpt_weights(gpt_path=str(gpt))
+    change_sovits_weights(sovits_path=str(sovits))
+    res = list(get_tts_wav(
+        ref_wav_path=str(REF_WAV),
+        prompt_text=REF_TEXT,
+        prompt_language="韩文",
+        text=TARGET,
+        text_language="韩文",
+        top_p=1,
+        temperature=1,
+    ))
+    if not res:
+        print("合成失败：无输出")
+        return 1
+    sr, audio = res[-1]
+    sf.write(str(OUT), audio, sr)
+    print(f"OK -> {OUT} ({len(audio) / sr:.2f}s, {sr}Hz)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

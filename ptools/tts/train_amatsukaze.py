@@ -21,8 +21,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-TTS = Path(__file__).resolve().parent                    # my_python/ptools/tts
-REPO = TTS.resolve().parents[2] / "third_party" / "GPT-SoVITS"  # 官方仓库
+TTS = Path(__file__).resolve().parent                    # python-tools/ptools/tts
+
+
+def _find_repo() -> Path:
+    """向上找 third_party/GPT-SoVITS（仓库拆分后根目录层级变了，不再写死 parents[N]）。"""
+    for base in [TTS, *TTS.parents]:
+        cand = base / "third_party" / "GPT-SoVITS"
+        if (cand / "GPT_SoVITS").is_dir():
+            return cand
+    raise SystemExit("未找到 third_party/GPT-SoVITS（从 %s 向上）" % TTS)
+
+
+REPO = _find_repo()
 GPT = REPO / "GPT_SoVITS"
 DATA = TTS / "amatsukaze_data"
 WAV = TTS / "amatsukaze_wav"

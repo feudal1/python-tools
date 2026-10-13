@@ -60,6 +60,14 @@ PRESETS: dict[str, dict[str, str]] = {
         "prompt_text": "陽炎型駆逐艦九番艦の天津風です。次世代の艦隊型駆逐艦のための新型高温高圧缶のテストベッドを務めたのよ。データはしっかりとって、島風に渡したわ。幾多のピンチも頑張って乗り越えたのよ。大変だったんだから。",
         "label": "舰队收藏 天津风",
     },
+    "perlica": {
+        # 微调模型见 game_buddy/config.yaml 的 gsv_gpt_model/gsv_sovits_model；
+        # 这里的参考音频走韩语，需配合 perlica_ckpt 下的模型食用
+        "spk_audio": "perlica_wav/11_精英化晋升3.wav",
+        "prompt_audio": "perlica_wav/11_精英化晋升3.wav",
+        "prompt_text": "계속 날 믿어줘서 고마워... 관리자, 절대 네 기대를 저버리지 않을게.",
+        "label": "终末地 佩丽卡（韩语·柳惠知）",
+    },
 }
 
 _tts: Any = None

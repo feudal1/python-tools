@@ -79,3 +79,11 @@ ptools/tts/amatsukaze_data/
 # GPT-SoVITS 运行时模型
 third_party/GPT-SoVITS/*.pth
 third_party/GPT-SoVITS/**/*.pth
+
+# 佩丽卡韩语 TTS 训练（2026-10-13）
+weight.json
+ptools/tts/perlica_kr/
+ptools/tts/perlica_wav/
+ptools/tts/perlica_data/
+ptools/tts/perlica_train/
+ptools/tts/perlica_ckpt/

@@ -10,6 +10,11 @@ os.environ["CUDA_VISIBLE_DEVICES"] = hps.train.gpu_numbers.replace("-", ",")
 import logging
 
 import torch
+
+# 显存上限（占整卡比例）：防止训练把 GPU 吃满挤死游戏/桌面。不设则不限制。
+if torch.cuda.is_available() and os.environ.get("GSV_MEM_FRACTION"):
+    torch.cuda.set_per_process_memory_fraction(float(os.environ["GSV_MEM_FRACTION"]))
+
 import torch.distributed as dist
 import torch.multiprocessing as mp
 from torch.cuda.amp import GradScaler, autocast
@@ -46,7 +51,7 @@ torch.backends.cudnn.allow_tf32 = True
 torch.set_float32_matmul_precision("medium")  # 最低精度但最快（也就快一丁点），对于结果造成不了影响
 # from config import pretrained_s2G,pretrained_s2D
 global_step = 0
-
+DIST = False  # 是否走分布式(DDP)；Windows 单卡 CUDA 直跑时为 False
 device = "cpu"  # cuda以外的设备，等mps优化后加入
 
 
@@ -57,6 +62,11 @@ def main():
         n_gpus = 1
     os.environ["MASTER_ADDR"] = "localhost"
     os.environ["MASTER_PORT"] = str(randint(20000, 55555))
+
+    # Windows 单卡 + CUDA：spawn 出的 DDP(gloo) 子进程在首个 batch 原生崩溃，直跑
+    if n_gpus == 1 and os.name == "nt" and torch.cuda.is_available():
+        run(0, n_gpus, hps)
+        return
 
     mp.spawn(
         run,
@@ -69,7 +79,7 @@ def main():
 
 
 def run(rank, n_gpus, hps):
-    global global_step
+    global global_step, DIST
     if rank == 0:
         logger = utils.get_logger(hps.data.exp_dir)
         logger.info(hps)
@@ -77,12 +87,16 @@ def run(rank, n_gpus, hps):
         writer = SummaryWriter(log_dir=hps.s2_ckpt_dir)
         writer_eval = SummaryWriter(log_dir=os.path.join(hps.s2_ckpt_dir, "eval"))
 
-    dist.init_process_group(
-        backend="gloo" if os.name == "nt" or not torch.cuda.is_available() else "nccl",
-        init_method="env://?use_libuv=False",
-        world_size=n_gpus,
-        rank=rank,
-    )
+    # Windows 单卡 + CUDA 下 DDP(gloo) 在首个 batch 梯度同步原生崩溃(0xC0000005)，
+    # 单进程直跑：不建进程组、不包 DDP（多卡/Linux 路径不变）
+    DIST = not (n_gpus == 1 and os.name == "nt" and torch.cuda.is_available())
+    if DIST:
+        dist.init_process_group(
+            backend="gloo" if os.name == "nt" or not torch.cuda.is_available() else "nccl",
+            init_method="env://?use_libuv=False",
+            world_size=n_gpus,
+            rank=rank,
+        )
     torch.manual_seed(hps.train.seed)
     if torch.cuda.is_available():
         torch.cuda.set_device(rank)
@@ -196,12 +210,10 @@ def run(rank, n_gpus, hps):
         betas=hps.train.betas,
         eps=hps.train.eps,
     )
-    if torch.cuda.is_available():
+    if DIST:
         net_g = DDP(net_g, device_ids=[rank], find_unused_parameters=True)
         net_d = DDP(net_d, device_ids=[rank], find_unused_parameters=True)
-    else:
-        net_g = net_g.to(device)
-        net_d = net_d.to(device)
+    # 非 DDP 时模型构造阶段已 .cuda(rank)/.to(device)，无需再动
 
     try:  # 如果能加载自动resume
         _, _, _, epoch_str = utils.load_checkpoint(
@@ -234,12 +246,7 @@ def run(rank, n_gpus, hps):
                 logger.info("loaded pretrained %s" % hps.train.pretrained_s2G)
             print(
                 "loaded pretrained %s" % hps.train.pretrained_s2G,
-                net_g.module.load_state_dict(
-                    torch.load(hps.train.pretrained_s2G, map_location="cpu", weights_only=False)["weight"],
-                    strict=False,
-                )
-                if torch.cuda.is_available()
-                else net_g.load_state_dict(
+                (net_g.module if DIST else net_g).load_state_dict(
                     torch.load(hps.train.pretrained_s2G, map_location="cpu", weights_only=False)["weight"],
                     strict=False,
                 ),
@@ -253,12 +260,8 @@ def run(rank, n_gpus, hps):
                 logger.info("loaded pretrained %s" % hps.train.pretrained_s2D)
             print(
                 "loaded pretrained %s" % hps.train.pretrained_s2D,
-                net_d.module.load_state_dict(
+                (net_d.module if DIST else net_d).load_state_dict(
                     torch.load(hps.train.pretrained_s2D, map_location="cpu", weights_only=False)["weight"], strict=False
-                )
-                if torch.cuda.is_available()
-                else net_d.load_state_dict(
-                    torch.load(hps.train.pretrained_s2D, map_location="cpu", weights_only=False)["weight"],
                 ),
             )
 
@@ -608,16 +611,7 @@ def evaluate(hps, generator, eval_loader, writer_eval):
                 text, text_lengths = text.to(device), text_lengths.to(device)
             for test in [0, 1]:
                 y_hat, mask, *_ = (
-                    generator.module.infer(
-                        ssl,
-                        spec,
-                        spec_lengths,
-                        text,
-                        text_lengths,
-                        test=test,
-                    )
-                    if torch.cuda.is_available()
-                    else generator.infer(
+                    (generator.module if DIST else generator).infer(
                         ssl,
                         spec,
                         spec_lengths,

@@ -9,6 +9,11 @@ import platform
 from pathlib import Path
 
 import torch
+
+# 显存上限（占整卡比例）：防止训练把 GPU 吃满挤死游戏/桌面。不设则不限制。
+if torch.cuda.is_available() and os.environ.get("GSV_MEM_FRACTION"):
+    torch.cuda.set_per_process_memory_fraction(float(os.environ["GSV_MEM_FRACTION"]))
+
 from AR.data.data_module import Text2SemanticDataModule
 from AR.models.t2s_lightning_module import Text2SemanticLightningModule
 from AR.utils.io import load_yaml_config
@@ -118,8 +123,8 @@ def main(args):
         benchmark=False,
         fast_dev_run=False,
         strategy=DDPStrategy(process_group_backend="nccl" if platform.system() != "Windows" else "gloo")
-        if torch.cuda.is_available()
-        else "auto",
+        if torch.cuda.is_available() and torch.cuda.device_count() > 1
+        else "auto",  # Windows 单卡走 DDP(gloo)+CUDA 会在首个 batch 原生崩溃(0xC0000005)，单设备直跑
         precision=config["train"]["precision"],
         logger=logger,
         enable_progress_bar=False,  # rich 进度条在重定向输出上画 '•' 会触发 GBK UnicodeEncodeError

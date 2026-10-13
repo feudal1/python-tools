@@ -1,6 +1,28 @@
-# 天津风 GPT-SoVITS 训练 · 使用说明（跨机器）
+# TTS 模型训练（GPT-SoVITS）· 使用说明（跨机器）
 
-## ✅ 训练完成（2026-09-17）
+## ✅ 佩丽卡（韩语）训练完成（2026-10-13，本机 GPU RTX 4060 Ti）
+- 数据: 森空岛终末地 WIKI 佩丽卡（gameEntryId=5）韩语语音 84 条（柳惠知 CV），共 862.5s ≈ 14.4 分钟
+  - 抓取方式: wiki 是 SPA 且 `zonai.skland.com/web/v1/wiki/item/info` 接口要设备签名头，
+    用浏览器打开角色页 → 点「韩语：柳惠知」tab → hook DOM 翻 9 页提取 {title, text, audio}，
+    音频是 bbs.hycdn.cn 直链 wav（48kHz mono），直接 curl 可下。产物入库 `ptools/tts/perlica_kr_raw.json`
+  - `download_voices_perlica.py` 下载到 `perlica_kr/` 并生成 `filelist_perlica.txt`（`序号_标题|韩语文本`）
+  - `prep_perlica.py` 转 32kHz + `perlica_data/name2text.list`（`文件.wav|perlica|ko|文本`）
+  - `train_perlica.py` 全阶段编排（prep/get_text/get_hubert/get_semantic/s1/s2/all/status）
+- 本机 venv 依赖补充: `jamo ko_pron g2pk2 eunjeon`（韩语 G2P；g2pk2 会在导入时自动 pip 装
+  eunjeon 到系统 Python——必须手动装进 venv）、`setuptools<81`（eunjeon 要 pkg_resources）、
+  `imageio-ffmpeg`（其 ffmpeg.exe 已拷到 `.venv/Scripts/`，官方 prepare 脚本 shell 出 ffmpeg CLI）
+- **torch 换成 CUDA 版**: `torch==2.14.0+cu126 torchaudio==2.11.0+cu126`
+  （--index-url https://download.pytorch.org/whl/cu126；原来是 CPU 轮子，4060 Ti 16GB 白瞎了）
+- 训练参数: GSV_EPOCHS=30（14 分钟数据不需要天津风的 60）；**s1 必须 GSV_BATCH=1**
+  （fp32 batch2 需 >7.2GB 显存，见下条）；s2 GSV_BATCH=2
+- **显存保护（重要教训）**: 2026-10-13 实测边玩终末地边训练 → torch 分配器吃满 16GB →
+  游戏把系统搞死机。现在 s1/s2_train.py 读 `GSV_MEM_FRACTION`（train_perlica.py 默认设 0.45
+  ≈7.2GB 上限）。以后任何 GPU 训练都别裸跑
+- 韩语管线注意: `1-get-text.py` 对 ko 只出 jamo 音素、不出 BERT 特征（bert_feature=None），
+  官方 s1 collate 会补零张量，正常；数据集会按音素/秒 过滤掉 1 条（84→83）
+- 产物: `ptools/tts/perlica_ckpt/perlica-e30.ckpt`（GPT）+ `perlica_e30_s*.pth`（SoVITS）
+
+## ✅ 天津风训练完成（2026-09-17）
 - 在远程 192.168.1.10（WIN-OMD7FBORB2F，CPU）完成 60 epoch 全流程，产物已拉回本机：
   - `ptools/tts/amatsukaze_ckpt/amatsukaze-e60.ckpt`（GPT，155MB）
   - `ptools/tts/amatsukaze_ckpt/amatsukaze_e60_s1320.pth`（SoVITS，173MB）
@@ -68,6 +90,14 @@ cd my_python
 3. `GPT_SoVITS/AR/data/data_module.py` —— `num_workers=0` 时不再传 `persistent_workers/prefetch_factor`
    （官方硬编码 16/True，与 0 worker 组合直接 ValueError；小数据集单进程更快）。
 4. `GPT_SoVITS/tools/my_utils.py` —— gradio 改为可选导入（纯训练环境不需要为了 UI 告警装整个 gradio）。
+5. `GPT_SoVITS/s1_train.py` —— Windows 单卡 CUDA 不再强制 DDP(gloo)（首个 batch 原生崩溃
+   0xC0000005），strategy=auto 单设备直跑；另读 `GSV_MEM_FRACTION` 设 `set_per_process_memory_fraction`
+   显存上限，防止训练吃满整卡把游戏/桌面挤死（2026-10-13 死机教训）。
+6. `GPT_SoVITS/AR/data/bucket_sampler.py` —— `dist.get_world_size()/get_rank()` 加 `dist.is_initialized()`
+   守护，非分布式单进程也能构造 sampler（配合补丁 5）。
+7. `GPT_SoVITS/s2_train.py` —— 同补丁 5：Windows 单卡 CUDA 跳过 mp.spawn + init_process_group +
+   DDP 包裹直跑（spawn 出的 gloo+CUDA 子进程同样 0xC0000005）；`.module` 引用按 DIST 分支；
+   同样读 `GSV_MEM_FRACTION`。
 
 ## 经验教训（远程部署实测）
 - kcwiki 的 mp3 直链在部分机器会返回 ~985 字节的错误页（反爬），`download_voices.py` 显示 OK 但文件是假的。
