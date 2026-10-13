@@ -162,8 +162,8 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Sub,Microsoft YaHei,46,&H00FFFFFF,&H00FFFFFF,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.6,2.0,2,200,200,66,1
 Style: Quote,KaiTi,72,&H007EC2E3,&H007EC2E3,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,2.2,2.6,5,120,120,0,1
-Style: Formula,Cambria Math,80,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.8,2.4,5,120,120,0,1
-Style: FormulaC,Microsoft YaHei,56,&H00FAF0E8,&H00FAF0E8,&H96000000,&H96000000,0,0,0,0,100,100,0,0,1,1.6,2.0,5,120,120,0,1
+Style: Formula,Cambria Math,96,&H00FAF0E8,&H00FAF0E8,&H96000000,&H82000E18,0,0,0,0,100,100,0,0,3,16,0,5,120,120,0,1
+Style: FormulaC,Microsoft YaHei,66,&H00FAF0E8,&H00FAF0E8,&H96000000,&H82000E18,0,0,0,0,100,100,0,0,3,14,0,5,120,120,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -194,12 +194,14 @@ def write_ass(script: dict, ch: dict) -> Path:
         return a["start"], b["end"] + 0.25
 
     def _formula_fs(text: str, style: str) -> int:
-        # 公式卡按长度自适应字号：带 \N 手动换行的按整块短句给大字
+        # 公式卡按长度自适应字号（板书级大字）：带 \N 手动换行的按行宽给大字
         if style == "Formula":
-            if "\\N" in text or len(text) <= 26:
-                return 84
-            return 72 if len(text) <= 36 else 62
-        return 64 if len(text) <= 16 else (56 if len(text) <= 24 else 48)
+            if "\\N" in text:
+                return 96
+            return 104 if len(text) <= 26 else (88 if len(text) <= 36 else 72)
+        if "\\N" in text:
+            return 76
+        return 76 if len(text) <= 16 else (66 if len(text) <= 26 else 56)
 
     for ev in script.get("quotes", []):
         if ev["no"] != ch["no"]:
@@ -207,17 +209,25 @@ def write_ass(script: dict, ch: dict) -> Path:
         a, b = window(ev)
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},Quote,,0,0,0,,"
-            f"{{\\fad(300,320)\\an5\\pos(960,505)\\fsp8}}「{ev['text']}」"
+            f"{{\\fad(300,320)\\an5\\pos(960,670)\\fsp8}}「{ev['text']}」"
         )
-    for ev in script.get("formulas", []):
-        if ev["no"] != ch["no"]:
-            continue
-        a, b = window(ev)
+    # 公式板书：章首即挂出，一直保持到下一个公式接替（不再闪现消失）
+    fmls = sorted(
+        (ev for ev in script.get("formulas", []) if ev["no"] == ch["no"]),
+        key=lambda e: e["si"],
+    )
+    for idx, ev in enumerate(fmls):
+        ev_start, ev_end = window(ev)
+        a = LEAD if idx == 0 else ev_start
+        if idx + 1 < len(fmls):
+            b = window(fmls[idx + 1])[0] - 0.15
+        else:
+            b = ev_end
         style = "FormulaC" if _has_cjk(ev["text"]) else "Formula"
         fs = _formula_fs(ev["text"], style)
         lines.append(
             f"Dialogue: 1,{_ts(a)},{_ts(b)},{style},,0,0,0,,"
-            f"{{\\fad(260,280)\\an5\\pos(960,505)\\fs{fs}\\fsp3}}{ev['text']}"
+            f"{{\\fad(260,60)\\an5\\pos(960,500)\\fs{fs}\\fsp3}}{ev['text']}"
         )
     out = SUBS_DIR / f"chap_{ch['no']}.ass"
     out.write_text("\n".join(lines), encoding="utf-8-sig")
