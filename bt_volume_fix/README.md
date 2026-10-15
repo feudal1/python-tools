@@ -10,6 +10,7 @@ Windows 注册表（`MMDevices` / `Bluetooth\Audio\AVRCP`）不保存按设备�
 - 等 2.5 秒（让耳机先把 50 推上来），设音量为 6
 - 之后 25 秒守护期内被推高就再压回；过了守护期不再干预手动调节
 - 单实例（全局互斥体），重复启动自动退出
+- 经 `run_hidden.vbs` 由 wscript 拉起，运行全程无控制台窗口
 - 日志：`%LOCALAPPDATA%\bt_volume_fix\log.txt`（超 200KB 自动清）
 
 ## 安装
