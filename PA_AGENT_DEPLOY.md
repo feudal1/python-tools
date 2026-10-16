@@ -86,6 +86,7 @@ curl -s -H "Authorization: Bearer $KEY" https://rabbitapi.online/v1/chat/complet
 
 - `config/settings.json.bak_mt5` —— 改数据源前的原始配置。
 - `pa_agent/data/factory.py` —— DATA_SOURCE_CHOICES 露出 AkShare/东方财富（本地补丁注释）。
+- `pa_agent/ai/deepseek_client.py` —— **本地补丁 2026-10-16**：`_provider_max_output_tokens` 加 bigmodel.cn 分支，glm 系钳到 131072（智谱原生端点超上限直接 400 code 1210，不静默夹紧；此前走兜底 384000 必触发）。
 - `.venv/Lib/site-packages/sitecustomize.py` —— 四合一补丁（见上）。
 - `C:\ProgramData\curl_ca\cacert.pem` —— certifi 证书 ASCII 路径副本。
-- 本仓库 `my_typescript/server/paAgentControl.mjs`、`src/PaAgentPage.tsx` 等 —— 页面管理入口（本来就有，未改逻辑）。
+- 本仓库 `my_typescript/server/paAgentControl.mjs`、`src/PaAgentPage.tsx` 等 —— 页面管理入口（**仓库拆分后已不在 ts-assistant，接口不可用**；管理用直接 venv 启动，见文首）。
