@@ -21,10 +21,11 @@
 - 数据源三键在 `general`：`last_data_source` / `last_symbol` / `last_timeframe`。
   - 合法源名：`mt5` / `tradingview` / `akshare` / `eastmoney` / `eastmoney_futures` / `tushare` / `yfinance`。
   - 本机现用：`eastmoney` + `000157` + `1h`（AkShare + `000001` + `1h` 也验证可用）。
-- AI 在 `provider`（2026-10-16 起）：`base_url=https://openrouter.ai/api/v1`，`model=nvidia/nemotron-3-ultra-550b-a55b:free`（免费档，cost 0），`thinking=true`，`reasoning_effort=high`，key 为 OpenRouter 73 位 `sk-or-v1-`（取自 ZCode `~/.zcode/v2/provider_config.json` 同一枚）。
-  - 免费档速查：nemotron-3-ultra-550b / nemotron-3.5-super-vl 实测均出严格 JSON、参数全兼容；`thinkingmachines/inkling:free` 对本 key 403 不可用。免费档限流 20 请求/分钟，跑分析够用。
-  - 切换原因：rabbitapi.online 当日 grok 全系通道 405（`bad_response_status_code`，网关转发上游失败）；`gpt-5.6-luna` 有 Codex 客户端门禁（200 但回拒答文案），均不可用。原配置备份 `settings.json.bak_rabbitapi`（rabbitapi+grok-4.7 付费版另存 `settings.json.bak_or_grok47`），恢复对应备份即可切回。
-  - OpenRouter 国内可直连但延迟偏高（模型列表 ~11s）；推理流字段是 `delta.reasoning` 而客户端读 `reasoning_content`，界面「思考 0 字」依旧正常（与 rabbitapi 时期一致），分析结果不受影响。
+- AI 在 `provider`（2026-10-16 定稿）：`base_url=https://open.bigmodel.cn/api/coding/paas/v4`，`model=glm-5.3`，`thinking=true`，`reasoning_effort=high`，key 为智谱 Coding Plan 套餐 key（32hex.16 格式，套餐额度内不按 token 扣费）。
+  - **关键坑：Coding Plan 的 key 必须走 `/api/coding/paas/v4` 专用端点**。用普通端点 `/api/paas/v4` 会报 1113「余额不足或无可用资源包」——key 是有效的，只是套餐额度不在普通端点的余额体系里。
+  - glm-5.3 实测：严格 JSON 输出、`reasoning_effort`/`stream_options` 全兼容，且 `reasoning_content` 真流式推送（界面上「思考」字数会实时滚动，rabbitapi/nemotron 时期一直是 0 字）。high 档小请求 ~16s，完整分析耗时与 grok-4.7 相当。
+  - 当日切换链（恢复哪个备份就回到哪个状态）：rabbitapi grok-4.7 全通道 405 → OpenRouter `x-ai/grok-4.7`（付费，`settings.json.bak_or_grok47`）→ nemotron-3-ultra-550b:free（免费，`settings.json.bak_or_nemotron_free`）→ **现用 GLM**。最初配置在 `settings.json.bak_rabbitapi`。
+  - OpenRouter 免费档速查（备用）：nemotron-3-ultra-550b / nemotron-3.5-super-vl 实测可用且出严格 JSON；`thinkingmachines/inkling:free` 403 不可用；限流 20 请求/分钟。
 - AkShare 源支持的周期：`1h` / `4h` / `1d`（选 15m 会被 GUI 自动纠正回 1h）。
 
 ## 数据源（踩坑核心）
