@@ -10,8 +10,8 @@
   all          依次执行以上全部
   status       打印各阶段产物状态
 
-84 条韩语语音约 6 分钟，比天津风(28 条)数据多 3 倍，默认 epoch 减半为 30
-（可用 GSV_EPOCHS 覆盖；冒烟测试 GSV_EPOCHS=1）。
+质检后的长独白按静音切成约 2–3 秒再训（见 prep_perlica.py）。默认 10 epoch：
+30 轮会把 SoVITS 训出金属噪声（可用 GSV_EPOCHS 覆盖）。显存紧时 GSV_BATCH=1。
 """
 import argparse
 import json
@@ -35,7 +35,7 @@ def _find_repo() -> Path:
 REPO = _find_repo()
 GPT = REPO / "GPT_SoVITS"
 DATA = TTS / "perlica_data"
-WAV = TTS / "perlica_wav"
+WAV = TTS / "perlica_sliced"                        # prep 按静音切开后的短段
 OPT = TTS / "perlica_train"                              # 特征产物 + 日志
 OUT = TTS / "perlica_ckpt"                               # 模型产物
 CACHE = Path(os.environ.get("GSV_CACHE", str(Path.home() / ".cache" / "gsv")))
@@ -44,9 +44,13 @@ VENV_PY = sys.executable
 EXP = "perlica"
 VERSION = os.environ.get("GSV_VERSION", "v2ProPlus")
 LIST = DATA / "name2text.list"
-N_ROWS = 36  # 84 条里质检过滤后保留的干净条数（v3: SNR≥90dB 且 ≥1.5s，见 prep_perlica.py）
-EPOCHS = int(os.environ.get("GSV_EPOCHS", "30"))
-SAVE_EVERY = 5
+def _n_rows():
+    """name2text.list 的行数，切片后条数不固定。"""
+    if not LIST.exists():
+        return 0
+    return sum(1 for line in LIST.read_text(encoding="utf-8").splitlines() if line.strip())
+EPOCHS = int(os.environ.get("GSV_EPOCHS", "10"))
+SAVE_EVERY = int(os.environ.get("GSV_SAVE_EVERY", "2"))
 BATCH = int(os.environ.get("GSV_BATCH", "4"))  # 显存吃紧(比如游戏占用)可 GSV_BATCH=2
 
 BERT = CACHE / "chinese-roberta-wwm-ext-large"
@@ -235,7 +239,7 @@ def stage_status():
         ("6-name2semantic.tsv", OPT / "6-name2semantic.tsv"),
     ):
         n = count((path.parent, path.name)) if path.suffix else count((path, "*"))
-        ok = "OK " if n >= N_ROWS else "缺 "
+        ok = "OK " if _n_rows() and n >= _n_rows() else "缺 "
         print(f"{ok}{name}: {n}")
     print(f"产物目录 {OUT}:")
     if OUT.exists():

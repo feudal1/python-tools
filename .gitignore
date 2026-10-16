@@ -87,3 +87,21 @@ ptools/tts/perlica_wav/
 ptools/tts/perlica_data/
 ptools/tts/perlica_train/
 ptools/tts/perlica_ckpt/
+
+# 佩丽卡韩语 TTS 二轮产物与素材（2026-10-14，只入库脚本/文档）
+ptools/tts/c3ez_perlica/
+ptools/tts/perlica_base_ckpt/
+ptools/tts/perlica_base_ft/
+ptools/tts/perlica_c3ez_ckpt/
+ptools/tts/perlica_c3ez_data/
+ptools/tts/perlica_c3ez_train/
+ptools/tts/perlica_loud_ckpt/
+ptools/tts/perlica_loud_ft/
+ptools/tts/perlica_sliced/
+ptools/tts/perlica_slice_report.txt
+ptools/tts/*.mp4
+ptools/tts/qwen3_perlica/*.wav
+ptools/tts/qwen3_perlica/*.jsonl
+ptools/tts/endfield_vfs/kr_banks/
+ptools/tts/endfield_vfs/cmp/
+.venv-qwen/

@@ -19,12 +19,13 @@ os.environ.setdefault("bert_path", str(CACHE / "chinese-roberta-wwm-ext-large"))
 # inference_webui 在 import 时就会按 gpt_path/sovits_path 加载默认权重，提前指定成微调产物；
 # sv.py 等模块用相对 cwd 的路径找模型，进程必须在 REPO 根目录跑
 def _pick_latest(paths):
-    """按文件名里的数字（e30 > e5）取最新，避免字典序把 e5 排最后。"""
+    """按 epoch、再按 step 取最新。同为 e30 时 s1770 要盖过旧的 s930。"""
     import re
 
     def key(p):
-        m = re.search(r"e(\d+)", p.stem)
-        return int(m.group(1)) if m else 0
+        ep = re.search(r"e(\d+)", p.stem)
+        step = re.search(r"_s(\d+)", p.stem)
+        return (int(ep.group(1)) if ep else 0, int(step.group(1)) if step else 0)
 
     return max(paths, key=key)
 
@@ -43,21 +44,44 @@ from GPT_SoVITS.inference_webui import (  # noqa: E402
     get_tts_wav,
 )
 
-GPT_CKPT = TTS / "perlica_ckpt" / "perlica-e30.ckpt"
-SOVITS_CKPT = TTS / "perlica_ckpt" / "perlica_e30_s1620.pth"
-REF_WAV = TTS / "perlica_wav" / "11_精英化晋升3.wav"  # 5.5s，需在 3~10s 范围内
-REF_TEXT = "계속 날 믿어줘서 고마워... 관리자, 절대 네 기대를 저버리지 않을게."
 TARGET = "관리자, 오늘도 좋은 바람이 불고 있어. 함께 나아가자."
 OUT = TTS / "perlica_ft_test.wav"
 
 
+def _pick_ref():
+    """参照音必须 3~10 秒。从切片清单里挑最接近 5.5 秒、且来自精英化晋升3 的一条。"""
+    import soundfile as sf
+
+    list_path = TTS / "perlica_data" / "name2text.list"
+    wav_dir = TTS / "perlica_sliced"
+    best = None
+    for line in list_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        name, _spk, _lang, text = line.split("|", 3)
+        path = wav_dir / name
+        if not path.exists():
+            continue
+        with sf.SoundFile(path) as s:
+            dur = len(s) / s.samplerate
+        if not 3.0 <= dur <= 10.0:
+            continue
+        score = abs(dur - 5.5) + (0 if name.startswith("11_") else 3)
+        if best is None or score < best[0]:
+            best = (score, path, text)
+    if best is None:
+        raise SystemExit(f"切片清单里没有 3~10 秒的参照音: {list_path}")
+    return best[1], best[2]
+
+
 def _pick_latest(paths):
-    """按文件名里的数字（e30 > e5）取最新，避免字典序把 e5 排最后。"""
+    """按 epoch、再按 step 取最新。同为 e30 时 s1770 要盖过旧的 s930。"""
     import re
 
     def key(p):
-        m = re.search(r"e(\d+)", p.stem)
-        return int(m.group(1)) if m else 0
+        ep = re.search(r"e(\d+)", p.stem)
+        step = re.search(r"_s(\d+)", p.stem)
+        return (int(ep.group(1)) if ep else 0, int(step.group(1)) if step else 0)
 
     return max(paths, key=key)
 
@@ -67,11 +91,14 @@ def main() -> int:
     sovits = _pick_latest(list((TTS / "perlica_ckpt").glob("perlica_e*_s*.pth")))
     print("GPT   :", gpt)
     print("SoVITS:", sovits)
+    ref_wav, ref_text = _pick_ref()
+    print("REF   :", ref_wav)
+    print("REF文 :", ref_text)
     change_gpt_weights(gpt_path=str(gpt))
     change_sovits_weights(sovits_path=str(sovits))
     res = list(get_tts_wav(
-        ref_wav_path=str(REF_WAV),
-        prompt_text=REF_TEXT,
+        ref_wav_path=str(ref_wav),
+        prompt_text=ref_text,
         prompt_language="韩文",
         text=TARGET,
         text_language="韩文",
