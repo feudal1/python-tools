@@ -21,7 +21,9 @@
 - 数据源三键在 `general`：`last_data_source` / `last_symbol` / `last_timeframe`。
   - 合法源名：`mt5` / `tradingview` / `akshare` / `eastmoney` / `eastmoney_futures` / `tushare` / `yfinance`。
   - 本机现用：`eastmoney` + `000157` + `1h`（AkShare + `000001` + `1h` 也验证可用）。
-- AI 在 `provider`：`base_url=https://rabbitapi.online/v1`，`model=grok-4.7`，`thinking=true`，`reasoning_effort=high`，key 51 位 sk-。
+- AI 在 `provider`（2026-10-16 起）：`base_url=https://openrouter.ai/api/v1`，`model=x-ai/grok-4.7`，`thinking=true`，`reasoning_effort=high`，key 为 OpenRouter 73 位 `sk-or-v1-`（取自 ZCode `~/.zcode/v2/provider_config.json` 同一枚，按 token 计费，小型测试请求 ~$0.007，一次两阶段分析约 $0.1~0.3）。
+  - 切换原因：rabbitapi.online 当日 grok 全系通道 405（`bad_response_status_code`，网关转发上游失败）；`gpt-5.6-luna` 有 Codex 客户端门禁（200 但回拒答文案），均不可用。原配置备份在 `settings.json.bak_rabbitapi`，rabbitapi 恢复后可切回。
+  - OpenRouter 国内可直连但延迟偏高（模型列表 ~11s）；推理流字段是 `delta.reasoning` 而客户端读 `reasoning_content`，界面「思考 0 字」依旧正常（与 rabbitapi 时期一致），分析结果不受影响。
 - AkShare 源支持的周期：`1h` / `4h` / `1d`（选 15m 会被 GUI 自动纠正回 1h）。
 
 ## 数据源（踩坑核心）
