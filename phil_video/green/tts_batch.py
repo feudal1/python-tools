@@ -16,8 +16,8 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent
 TTS_DIR = Path(r"E:\code\python-tools\ptools\tts")
-GPT = TTS_DIR / "amatsukaze_ckpt" / "amatsukaze-e60.ckpt"
-SOVITS = TTS_DIR / "amatsukaze_ckpt" / "amatsukaze_e30_s660.pth"
+GPT = TTS_DIR / "amatsukaze_ckpt" / "e10" / "amatsukaze-e10.ckpt"
+SOVITS = Path.home() / ".cache" / "gsv" / "s2Gv2ProPlus.pth"
 # 预设要点：音色参考 181-Intro；风格提示必须短（181-Sec1「いい風ね。」1.4s），
 # 长 LibIntro 提示会吃掉 GPT 生成预算导致长句截尾
 SPK = TTS_DIR / "181-Intro.mp3"

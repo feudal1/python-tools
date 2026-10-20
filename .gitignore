@@ -105,3 +105,7 @@ ptools/tts/qwen3_perlica/*.jsonl
 ptools/tts/endfield_vfs/kr_banks/
 ptools/tts/endfield_vfs/cmp/
 .venv-qwen/
+
+# 本机训练日志与终末地 VFS 提取数据（大产物，不入库）
+ptools/tts/amatsukaze_train_e10/
+ptools/tts/endfield_vfs/

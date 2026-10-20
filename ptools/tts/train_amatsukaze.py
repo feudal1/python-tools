@@ -7,7 +7,8 @@
   get_semantic 3-get-semantic.py -> 6-name2semantic.tsv
   s1           GPT 微调   -> amatsukaze_ckpt/amatsukaze-e*.ckpt
   s2           SoVITS 微调 -> amatsukaze_ckpt/amatsukaze_e*_s*.pth
-  all          依次执行以上全部
+  all          prep 到 s1。声码器不训（佩丽卡：微调声码器出电音）。
+               要训声码器再设 GSV_TRAIN_S2=1
   status       打印各阶段产物状态
 
 路径全部相对本文件；预训练模型目录用环境变量 GSV_CACHE 覆盖（默认 ~/.cache/gsv）。
@@ -37,16 +38,18 @@ REPO = _find_repo()
 GPT = REPO / "GPT_SoVITS"
 DATA = TTS / "amatsukaze_data"
 WAV = TTS / "amatsukaze_wav"
-OPT = TTS / "amatsukaze_train"                           # 特征产物 + 日志
-OUT = TTS / "amatsukaze_ckpt"                            # 模型产物
+OPT = Path(os.environ.get("GSV_OPT", str(TTS / "amatsukaze_train")))  # 特征产物 + 日志
+OUT = Path(os.environ.get("GSV_OUT", str(TTS / "amatsukaze_ckpt")))    # 模型产物
 CACHE = Path(os.environ.get("GSV_CACHE", str(Path.home() / ".cache" / "gsv")))
 VENV_PY = sys.executable
 
 EXP = "amatsukaze"
 VERSION = os.environ.get("GSV_VERSION", "v2ProPlus")  # 可选 v2（更小更快，GPT 主干通用无需重训）
 LIST = DATA / "name2text.list"
-EPOCHS = int(os.environ.get("GSV_EPOCHS", "60"))  # 冒烟测试可 GSV_EPOCHS=1
-SAVE_EVERY = 5
+# 佩丽卡结论：声码器多训会出金属电音；GPT 10 轮够用。60 轮是旧流程。
+EPOCHS = int(os.environ.get("GSV_EPOCHS", "10"))
+SAVE_EVERY = int(os.environ.get("GSV_SAVE_EVERY", "2"))
+BATCH = int(os.environ.get("GSV_BATCH", "2"))
 
 BERT = CACHE / "chinese-roberta-wwm-ext-large"
 CNHUBERT = CACHE / "chinese-hubert-base"
@@ -79,6 +82,11 @@ def _base_env():
     )
     env["is_half"] = "False"
     env.setdefault("_CUDA_VISIBLE_DEVICES", "0")
+    # 与佩丽卡相同：限制显存，避免吃满 4060 Ti
+    env.setdefault("GSV_MEM_FRACTION", "0.45")
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    venv_scripts = Path(sys.executable).parent
+    env["PATH"] = os.pathsep.join([str(venv_scripts), env.get("PATH", "")])
     return env
 
 
@@ -153,7 +161,7 @@ def stage_s1():
         cfg = yaml.safe_load(f)
     cfg["train"].update({
         "epochs": EPOCHS,
-        "batch_size": 4,
+        "batch_size": BATCH,
         "precision": "32",  # CPU 训练必须 32
         "save_every_n_epoch": SAVE_EVERY,
         "if_save_latest": True,
@@ -183,7 +191,7 @@ def stage_s2():
         cfg = json.load(f)
     cfg["train"].update({
         "epochs": EPOCHS,
-        "batch_size": 4,
+        "batch_size": BATCH,
         "fp16_run": False,
         "pretrained_s2G": str(S2G_PRETRAINED),
         "pretrained_s2D": str(S2D_PRETRAINED) if S2D_PRETRAINED.exists() else "",
@@ -252,8 +260,10 @@ def main():
         stage_status()
         return
     if args.stage == "all":
-        for fn in (stage_prep, stage_get_text, stage_get_hubert,
-                   stage_get_semantic, stage_s1, stage_s2):
+        steps = [stage_prep, stage_get_text, stage_get_hubert, stage_get_semantic, stage_s1]
+        if os.environ.get("GSV_TRAIN_S2") == "1":
+            steps.append(stage_s2)
+        for fn in steps:
             print(f"\n===== {fn.__name__} =====", flush=True)
             fn()
         return

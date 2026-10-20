@@ -1,5 +1,16 @@
 # TTS 模型训练（GPT-SoVITS）· 使用说明（跨机器）
 
+## 天津风日语：按佩丽卡电音结论重训 GPT（2026-10-18）
+
+电音出在微调声码器上。旧成片用 `amatsukaze-e60.ckpt` + `amatsukaze_e30_s660.pth`。
+这次只从底模重训 GPT 10 轮，不续 `logs_s1` 里的 e59，也不训 SoVITS：
+
+- GPT：`ptools/tts/amatsukaze_ckpt/e10/amatsukaze-e10.ckpt`（日志 `amatsukaze_train_e10/`）
+- 声码器：预训练 `~/.cache/gsv/s2Gv2ProPlus.pth`
+- 旧 60 轮权重仍在 `amatsukaze_ckpt/` 根目录，没有覆盖
+
+`train_amatsukaze.py all` 默认停在 s1。要训声码器须 `GSV_TRAIN_S2=1`。
+
 ## 佩丽卡韩语：电音结论（2026-10-14，用户已验收前两章）
 
 成片用这套，不再微调声码器：韩语 GPT `perlica_ckpt/v4/perlica-e10.ckpt` + 预训练声码器 `~/.cache/gsv/s2Gv2ProPlus.pth`。参照音 `perlica_sliced/27_信赖对话1_00.wav`（「관리자, 정기적으로 건강검진 받는 거 잊지 마.」）。有一点中文味，没有电音。全文视频 `ptools/tts/perlica_base_full.mp4`，前两章试听 `perlica_base_listen.mp4`。
