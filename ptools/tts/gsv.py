@@ -296,6 +296,71 @@ def speak_inprocess(
     _save_generation(clips, preset=preset, text=text, gpt_model=gpt_model, sovits_model=sovits_model)
 
 
+def synth_wav(
+    text: str,
+    *,
+    preset: str = "amatsukaze",
+    spk_audio_path: str | None = None,
+    prompt_audio_path: str | None = None,
+    prompt_audio_text: str | None = None,
+    use_bert: bool = False,
+    use_flash_attn: bool = False,
+    auto_bert: bool = False,
+    gpt_model: str | None = None,
+    sovits_model: str | None = None,
+) -> bytes:
+    """只合成不播放：逐句 infer 拼成一个 16bit PCM WAV 字节串。
+
+    外放走 speak_inprocess；要「音频文件」的调用方（Mantella TTS 桥、语音试听下载）
+    走这里。samplerate 取第一段（引擎整个进程固定采样率）。
+    """
+    if not text.strip():
+        raise ValueError("empty text")
+
+    p = PRESETS.get(preset) or PRESETS["bu_hez"]
+    spk = _resolve(spk_audio_path or p["spk_audio"])
+    prompt = _resolve(prompt_audio_path or p["prompt_audio"])
+    prompt_text = prompt_audio_text or p["prompt_text"]
+
+    tts = _get_tts(
+        use_bert=use_bert,
+        use_flash_attn=use_flash_attn,
+        auto_bert=auto_bert,
+        gpt_model=gpt_model,
+        sovits_model=sovits_model,
+    )
+    infer_kw: dict[str, Any] = {}
+    if gpt_model and os.path.exists(str(gpt_model)):
+        infer_kw["gpt_model"] = _resolve_model(gpt_model)
+    if sovits_model and os.path.exists(str(sovits_model)):
+        infer_kw["sovits_model"] = _resolve_model(sovits_model)
+
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    clips: list[Any] = []
+    for sentence in _split_sentences(text):
+        clips.append(
+            tts.infer(
+                spk_audio_path=spk,
+                prompt_audio_path=prompt,
+                prompt_audio_text=prompt_text,
+                text=sentence,
+                **infer_kw,
+            )
+        )
+    parts = [c.audio_data for c in clips if getattr(c, "audio_data", None) is not None]
+    if not parts:
+        raise RuntimeError("合成结果为空（引擎没返回音频数据）")
+    merged = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=0)
+    samplerate = int(getattr(clips[0], "samplerate", 32000))
+    buf = io.BytesIO()
+    sf.write(buf, merged, samplerate, format="WAV")
+    return buf.getvalue()
+
+
 def _split_sentences(text: str) -> list[str]:
     """按句切分（。！？.!?），GPT-SoVITS 长文本单次推理会吞尾字，逐句合成再拼接是官方社区惯例。"""
     parts = re.findall(r"[^。！？.!?]*[。！？.!?]|[^。！？.!?]+$", text)
