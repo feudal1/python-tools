@@ -13,6 +13,7 @@
 | 2026-10-13 | 哲学细读 | 基督教的本质——费尔巴哈与人本学（人造上帝、类本质投射、谓词还原、信仰与爱的内战；4 张金句卡） | 日语+中字 | 9:55 | `E:\code\phil_video_build\feuerbach\` |
 | 2026-10-13 | 毛著细读 | **为人民服务——毛泽东与张思德**（1944 追悼会→完全与彻底→泰山鸿毛→不怕批评/李鼎铭→三个互相→追悼会制度与老三篇；4 张金句卡） | **韩语（佩丽卡 v2 去噪模型）+中字** | 9:55 | `E:\code\phil_video_build\serve_people\`（首部韩语课：tts_batch 走 inference_webui 显式「韩文」标签，语速 5.2 字/s，credit 行谚文分段用 malgun 字体；当晚佩丽卡 v2 重训后全量重合成重出片） |
 | 2026-10-15 | 考研数学一 | **高斯公式三题精讲（公式清晰版）**——新板书管线首课（SOP 见 `phil_video/MATH_VIDEO.md`）：第 00 节对格林课后题（4/3；绕原点 2π/不绕 0）→ 题1 径向场穿球面 4πa³（直接+高斯双路）→ 题2 缺盖锥面切向场 0（补盖 π−π）→ 盖子方向/取内侧变式 → 题3 点源场挖小球 4π → 课后 上半球 2π / 不包原点 0；片尾题目页 48s | 日语+中字 | 9:44 | `E:\code\phil_video_build\gauss\`（视频机 192.168.1.7；2026-10-14 首出片，10-15 修 03_10 赶稿句并补第 00 节） |
+| 2026-11-01 | 考研数学一 | **矩阵基础·解矩阵方程 AX=B**——一题串三考点：\|A\|=2·1−1·1=1≠0 判可逆 → 二阶求逆十二字诀（主对角互换·副对角变号·除以行列式）得 A⁻¹=[1,-1;-1,2] → 左行乘右列逐元素算 X=[-2,-2;5,6] → 验算 AX=B ✓；总结页给高阶初等行变换 (A\|B)→(E\|X) 另解 | **中文（edge-tts 云希，非天津风，见备注简易管线）** | 3:04 | `E:\code\phil_video_build\matrix_axb\`（本机出片，非视频机；脚本 `phil_video/matrix_axb/make_video.py` 自包含） |
 
 ## 候选池（已预告/待做，做完移上表）
 
@@ -27,6 +28,7 @@
 
 ## 备注
 
+- **中文短课简易管线**（2026-11-01 起，首课 matrix_axb）：基础题短课（≈3 分钟）可走 edge-tts 中文旁白（`pip install edge-tts`，声音 zh-CN-YunxiNeural，rate +8%）+ matplotlib 板书 + imageio_ffmpeg 合成；一条 `make_video.py` 自包含，`python make_video.py tts / render / mux` 三阶段，产物路径写死 `E:\code\phil_video_build\matrix_axb\`。不需要天津风、不需要视频机。长课/要逐句字幕对齐的仍走下方 make_clear 管线。踩坑见 `MATH_VIDEO.md` 末节
 - **数学课一律题目驱动**（2026-10-13 定）：每章开头挂题目卡（题干当板书），原理跟着题走；题目自出真题风格需全部手工验算
 - **数学课「公式清晰版」管线**（2026-10-15 起）：板书用 matplotlib mathtext 印刷体（`geo_boards.py` 的 `at` 对句子下标）+ `make_clear.py` 排版编码；字幕只烧中文口语，公式不再塞进字幕；片尾题目页 48s 只列题面。TTS 用视频机 Python 3.12 全局（gsv_tts，CPU torch），渲染用视频机 `python-tools\.venv`（有 matplotlib）。SOP 与验收清单见 `phil_video/MATH_VIDEO.md`；旧 ASS 公式字幕做法（make_video.py）数学课不再用
 - **视频机** = 局域网 `Administrator@192.168.1.7`（SSH 密钥已配），构建目录在那边 `E:\code\phil_video_build\`；流程：本机改稿 → scp 过去 → 远端跑 tts_batch / make_clear → 抽帧回传验收。`check_speed.py` 做语速离群检查（>8 字/s 即坏样本，删 wav 重抽）

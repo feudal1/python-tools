@@ -4,6 +4,11 @@
 
 成品样例：`green\格林公式三题精讲_公式清晰版.mp4`。不要覆盖用户原来的 GLM 成片。
 
+## 两条管线怎么选
+
+- **长课 / 要逐句字幕精确对齐** → 本文档主线（天津风日语 + make_clear 管线），样 板 green/gauss。
+- **中文旁白短课（≈3 分钟，基础题快速讲解）** → 简易管线，样板 `phil_video/matrix_axb/`（2026-11-01 首课《矩阵基础·解矩阵方程 AX=B》）。见本文档末节「中文简易管线」。
+
 ## 动手顺序
 
 1. 改 `script.json` 的 `chapters`（日语 `ja` 朗读，中文 `zh` 只做字幕）。
@@ -178,3 +183,15 @@ ffmpeg 在 Python 3.12 的 imageio_ffmpeg 里：
 - 抽几句 wav，念的是新稿，没有句尾被切。
 - 成片最后一帧是题目页，题面齐全、没有答案。
 - 改完把成片路径和时长告诉用户，让用户自己看。不要替用户做「看起来没问题」的结论。
+
+## 中文简易管线（2026-11-01 起，样板 `matrix_axb/`）
+
+基础题短课（≈3 分钟）用 `phil_video/matrix_axb/make_video.py`：一条脚本自包含，`tts / render / mux` 三阶段命令行。edge-tts 中文旁白（zh-CN-YunxiNeural，rate +8%，需联网）+ matplotlib 板书 1920×1080 + imageio_ffmpeg 合成。产物在 `E:\code\phil_video_build\matrix_axb\`（frames/audio/out，脚本里 BUILD 写死）。改题：只动 `SCENES`（旁白+最短时长）和对应 `s*_draw` 函数，然后三阶段重跑。
+
+踩坑（首课实测）：
+
+- matplotlib mathtext **没有矩阵环境**，`\begin{bmatrix}`/`\vmatrix` 直接报错——矩阵/行列式用脚本里的 `draw_matrix()` 手绘括号（delim="bracket"/"det"）
+- 中文别混进 mathtext 字符串（`$...$ 可逆` 这种会出现 dummy glyph）；中文用 `ctext()`（雅黑 FontProperties），公式单独 `mtext()`
+- 雅黑缺字形：⚠ ⟹ ⁻¹ ⏸ 全会变方块/警告，符号一律走 mathtext（`\Rightarrow` `\times` `\neq`），中文文本里用 → ≠ 等雅黑有的字符
+- concat 尾帧要在清单末尾重复一次（否则最后一帧时长丢失）；concat 总时长会比音频长出约一个尾帧时长，最终靠 `-shortest` 按音频截断，所以最后一个场景在音频时间轴上多垫 2 秒再截，结尾不突兀
+- 中途改场景时长后记得重跑 mux（时间轴在 mux 阶段才算），只重 render 不会改时长
