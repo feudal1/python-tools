@@ -201,8 +201,34 @@ ffmpeg 在 Python 3.12 的 imageio_ffmpeg 里：
 mathtext 没有矩阵环境，matrix_axb 的 `make_clear.py` 新增 `render_matrix`：
 
 - 板书公式行改为 **token 列表**：`("t", tex, color)` 纯 mathtext；`("M", rows, color, delim)` 矩阵/行列式（delim: `bracket` 方括号 / `det` 竖线），由 `render_row` 水平拼装、垂直居中。`matrix_boards.py` 用 `T()` / `M()` 两个帮手构造 token
+- `M()` 可加第 5 参 `bar_after=N`：在第 N 列（从 1 数起）后面画内部分隔竖线，画增广矩阵 `(A|E)` 用，如 `M([["2","1","1","0"],["1","1","0","1"]], bar_after=2)`
 - `draw_rows` 的行、`card_problems` 的公式位同样接受 token 列表；纯 `(tex, color)` 元组写法仍兼容
 - 行距 pitch=1.22×cell_h、pad_y=0.40×size——否则 "−2"（带负号高）和 "5"（矮）两行会贴死
-- **PIL 中文文本（caption/note/bullets/卡片标签）里禁用 ⁻¹ 等雅黑缺字形字符**，会渲染成 "∋1" 之类乱码；一律写「A逆」，上标交给 mathtext（`A^{-1}`）
+- **PIL 中文文本（caption/note/bullets/卡片标签）里禁用 ⁻¹ 等雅黑缺字形字符**，会渲染成 "∋1" 之类乱码；一律写「A逆」，上标交给 mathtext（`A^{-1}`）。**`⇒` 也是缺字形（出 □）**，PIL 文本里用「就可逆」「即」等文字表达，箭头只放 mathtext
 - 课后题数值（板书 docstring 有记录）：A=[[1,2],[2,5]] → X=A逆B=[[-1,2],[1,0]]；XA=B 且 B=diag(2,3) → X=BA逆=[[2,-2],[-3,6]]
 - **成片必须 faststart**（2026-11-01 踩坑）：concat `-c copy` 出的 MP4 moov 在文件尾，Windows 自带播放器/照片会"打不开"；最终 concat 命令要带 `-movflags +faststart`（make_clear.py 已加）。修复存量文件用 `ffmpeg -i in -c copy -movflags +faststart out`，秒级不重编
+
+## build 板书：整块计算一张板逐步累积（2026-11-01，matrix_axb 引入）
+
+计算过程（行变换、逐元素乘法、验算）不要一句一板地切，用 **build 板**：整块计算在同一张板上，随旁白一句一行往下写，题目（第一个状态）从头留在板上。
+
+```python
+{
+    "at": 0, "step": "Step 2", "caption": "...",
+    "build_cols": 2,          # 可选，行数多时分左右两栏；缺省单列
+    "build": [
+        {"at": 0, "math": [[T(r"(A\mid E)="), M(AE0, bar_after=2)]]},   # 阶段1，从第0句起常驻
+        {"at": 2, "math": [[T(r"r_1\leftrightarrow r_2:"), M(AE1, bar_after=2)]]},
+        {"at": 3, "math": [[T(r"r_2-2r_1:"), M(AE2, bar_after=2)]]},
+        ...
+    ],
+    "note": "...",
+}
+```
+
+- 每个阶段帧 = 基础 math（如有）+ build 前缀累积；帧名 `chap_{章}_{板}_{阶段}.png`
+- 时间轴：阶段 k 从 `build[k].at` 那句话的起点显示到下一阶段，中间不切板
+- 字号按**最终阶段**选定后全程固定（`fit_fixed_size`），且各阶段**顶对齐**——先写的行不移动、不缩放，才有「往下写」的效果。普通板不受影响
+- build 的 at 必须严格递增、≥ 板 at、< 该章句子数，`_check_boards` 会拦
+- 行数超过 ~4 行就用 `build_cols: 2` 分两栏（左栏写满写右栏），否则字号掉到 22 以下
+- 同一句里要加两行，就在一个 build 项的 `math` 里放两个行列表

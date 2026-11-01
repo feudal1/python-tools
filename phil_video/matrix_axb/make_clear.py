@@ -121,8 +121,11 @@ def render_math(tex: str, fontsize: int, color: tuple[int, int, int, int]) -> Im
     return im
 
 
-def render_matrix(rows: list, size: int, color, delim: str = "bracket") -> Image.Image:
-    """把 rows 的元素逐个用 mathtext 渲染，再手绘方括号/竖线拼成矩阵。"""
+def render_matrix(rows: list, size: int, color, delim: str = "bracket", bar_after: int | None = None) -> Image.Image:
+    """把 rows 的元素逐个用 mathtext 渲染，再手绘方括号/竖线拼成矩阵。
+
+    bar_after：在第 bar_after 列后面画一条内部分隔竖线（增广矩阵 (A|E) 用），从 1 数起。
+    """
     color = color or CREAM
     n_r, n_c = len(rows), len(rows[0])
     cells = [[render_math(str(el), size, color) for el in row] for row in rows]
@@ -147,6 +150,11 @@ def render_matrix(rows: list, size: int, color, delim: str = "bracket") -> Image
             d.line([(x, 1), (x, fh - 1)], fill=col_c, width=lw)
     else:
         raise ValueError(delim)
+    if bar_after is not None and delim == "bracket":
+        if not 1 <= bar_after <= n_c - 1:
+            raise ValueError(f"bar_after {bar_after} 超出列数 {n_c}")
+        bx = arm + pad_x + bar_after * cell_w
+        d.line([(bx, 3), (bx, fh - 3)], fill=col_c, width=max(2, lw - 1))
     for i, row in enumerate(cells):
         for j, cell in enumerate(row):
             cx = arm + pad_x + (j + 0.5) * cell_w
@@ -169,7 +177,8 @@ def render_row(spec: list, size: int) -> Image.Image:
             rows = tok[1]
             col = tok[2] if len(tok) > 2 and tok[2] is not None else color
             delim = tok[3] if len(tok) > 3 else "bracket"
-            parts.append(render_matrix(rows, size, col, delim))
+            bar_after = tok[4] if len(tok) > 4 else None
+            parts.append(render_matrix(rows, size, col, delim, bar_after))
         else:
             raise ValueError(f"bad token {tok!r}")
     gap = size * 0.30
@@ -205,6 +214,24 @@ def fit_lines(lines, max_w: int, max_h: int, gap: int,
             return imgs
         size -= 2
     return best
+
+
+# build 板书的内容区（compose_board 同一套数字，抽出来共用）
+INNER_L, INNER_R, INNER_T, INNER_B = 100, 1816, 310, 860
+
+
+def fit_fixed_size(lines, max_w: int, max_h: int, gap: int = 18,
+                   max_size: int = 68, min_size: int = 22) -> int:
+    """build 板用：找出能装下 lines 的字号并原样返回，各阶段共用同一字号，行不跳动。"""
+    size = max_size
+    while size > min_size:
+        imgs = [render_any(e, size) for e in lines]
+        w = max(im.width for im in imgs)
+        h = sum(im.height for im in imgs) + gap * (len(imgs) - 1)
+        if w <= max_w and h <= max_h:
+            return size
+        size -= 2
+    return min_size
 
 
 # ---------------------------------------------------------------------------
@@ -513,12 +540,36 @@ BOARDS = _build_geo(_m, CREAM, GOLD)
 
 def _check_boards(script: dict) -> None:
     for ch in script["chapters"]:
+        no = ch["no"]
         n = len(ch["sentences"])
-        ats = [b["at"] for b in BOARDS[ch["no"]]]
+        ats = [b["at"] for b in BOARDS[no]]
         if ats != sorted(set(ats)):
-            raise SystemExit(f"章 {ch['no']} 板书顺序重复或乱了: {ats}")
+            raise SystemExit(f"章 {no} 板书顺序重复或乱了: {ats}")
         if ats[-1] >= n:
-            raise SystemExit(f"章 {ch['no']} 板书下标 {ats[-1]} 超出句子 {n}")
+            raise SystemExit(f"章 {no} 板书下标 {ats[-1]} 超出句子 {n}")
+        for b in BOARDS[no]:
+            build = b.get("build") or []
+            bats = [e["at"] for e in build]
+            if bats != sorted(set(bats)):
+                raise SystemExit(f"章 {no} 板「{b['step']}」build 阶段顺序重复或乱了: {bats}")
+            if bats and (bats[0] < b["at"] or bats[-1] >= n):
+                raise SystemExit(f"章 {no} 板「{b['step']}」build 下标 {bats} 越界（板 at={b['at']}，句子 {n}）")
+
+
+def board_stages(board: dict) -> list[dict]:
+    """build 板 → 每个阶段一份等效板书（math = 静态行 + build 前缀累积）；无 build 原样返回。"""
+    build = board.get("build") or []
+    if not build:
+        return [board]
+    stages = []
+    for k in range(len(build)):
+        eff = {key: val for key, val in board.items() if key != "build"}
+        lines = list(board.get("math") or [])
+        for entry in build[: k + 1]:
+            lines.extend(entry.get("math") or [])
+        eff["math"] = lines
+        stages.append(eff)
+    return stages
 
 
 def bottom_bar(img: Image.Image) -> None:
@@ -545,9 +596,12 @@ def paste_center(base: Image.Image, im: Image.Image, cx: int, cy: int) -> None:
     base.alpha_composite(im, (int(cx - im.width / 2), int(cy - im.height / 2)))
 
 
-def stack_math(lines, max_w, max_h, max_size=74) -> Image.Image:
+def stack_math(lines, max_w, max_h, max_size=74, fixed_size: int | None = None) -> Image.Image:
     gap = 18
-    imgs = fit_lines(lines, max_w, max_h, gap, max_size=max_size)
+    if fixed_size is not None:
+        imgs = [render_any(e, fixed_size) for e in lines]
+    else:
+        imgs = fit_lines(lines, max_w, max_h, gap, max_size=max_size)
     w = max(im.width for im in imgs)
     h = sum(im.height for im in imgs) + gap * (len(imgs) - 1)
     out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -614,7 +668,8 @@ def draw_rows(rows: list, max_w: int, max_h: int) -> Image.Image:
     return out
 
 
-def compose_board(chap_no: str, chap_title: str, board: dict) -> Image.Image:
+def compose_board(chap_no: str, chap_title: str, board: dict,
+                  fixed_math_size: int | None = None, top_align: bool = False) -> Image.Image:
     img = gradient()
     d = ImageDraw.Draw(img)
     f_kick = font("msyh.ttc", 26)
@@ -633,8 +688,8 @@ def compose_board(chap_no: str, chap_title: str, board: dict) -> Image.Image:
     shadow_text(d, (108, 252), board.get("caption", ""), f_cap, CREAM, anchor="lt")
 
     diagram = board.get("diagram")
-    inner_left, inner_right = 100, 1816
-    inner_top, inner_bot = 310, 860
+    inner_left, inner_right = INNER_L, INNER_R
+    inner_top, inner_bot = INNER_T, INNER_B
     if diagram:
         dimg = render_diagram(diagram)
         # fit diagram into the right column
@@ -649,9 +704,27 @@ def compose_board(chap_no: str, chap_title: str, board: dict) -> Image.Image:
 
     max_w = inner_right - inner_left
     max_h = inner_bot - inner_top - (48 if board.get("note") else 0)
+
+    # math_cols：build 双列板。两列各自 stack，顶对齐摆在左右两半，行随旁白逐步出现
+    if board.get("math_cols") is not None:
+        col_w = (max_w - 70) // 2
+        col_imgs = [stack_math(col, col_w, max_h, max_size=68, fixed_size=fixed_math_size)
+                    if col else None
+                    for col in board["math_cols"]]
+        shown = [im for im in col_imgs if im is not None]
+        y = inner_top if top_align else inner_top + max(0, (max_h - sum(im.height for im in shown)) // 2)
+        for k, im in enumerate(shown):
+            x = inner_left + k * (col_w + 70) + (col_w - im.width) // 2
+            img.alpha_composite(im, (max(inner_left, x), y))
+        if board.get("note"):
+            d = ImageDraw.Draw(img)
+            shadow_text(d, ((inner_left + inner_right) // 2, 868), board["note"], f_note, GOLD, anchor="mm")
+        bottom_bar(img)
+        return img.convert("RGB")
+
     blocks: list[Image.Image] = []
     if board.get("math"):
-        blocks.append(stack_math(board["math"], max_w, max_h if not board.get("bullets") and not board.get("rows") else max_h // 2, max_size=68))
+        blocks.append(stack_math(board["math"], max_w, max_h if not board.get("bullets") and not board.get("rows") else max_h // 2, max_size=68, fixed_size=fixed_math_size))
     if board.get("rows"):
         blocks.append(draw_rows(board["rows"], max_w, max_h // (2 if blocks else 1)))
     if board.get("bullets"):
@@ -666,7 +739,10 @@ def compose_board(chap_no: str, chap_title: str, board: dict) -> Image.Image:
         blocks = [b.resize((max(1, int(b.width * s)), max(1, int(b.height * s))), Image.Resampling.LANCZOS) for b in blocks]
         total_h = sum(b.height for b in blocks) + gap_b * (len(blocks) - 1)
 
-    y = inner_top + max(0, (avail - total_h) // 2)
+    if top_align:
+        y = inner_top
+    else:
+        y = inner_top + max(0, (avail - total_h) // 2)
     cx = (inner_left + inner_right) // 2
     for b in blocks:
         img.alpha_composite(b, (cx - b.width // 2, y))
@@ -856,6 +932,23 @@ def board_spans(boards: list[dict], items: list[dict], dur: float) -> list[tuple
     return spans
 
 
+def chapter_pieces(no: str, boards: list[dict], items: list[dict], dur: float) -> list[tuple[Path, float]]:
+    """每章的 (静帧, 时长)。普通板一块一帧；build 板从 build[k].at 那句话起换到第 k 阶段帧，
+    阶段之间不切板，同一张板书逐步多出几行。"""
+    pieces = []
+    for i, b in enumerate(boards):
+        start = 0.0 if i == 0 else items[b["at"]]["start"]
+        end = items[boards[i + 1]["at"]]["start"] if i + 1 < len(boards) else dur
+        build = b.get("build") or []
+        if not build:
+            pieces.append((SLIDE / f"chap_{no}_{i:02d}.png", end - start))
+            continue
+        cuts = [start] + [items[e["at"]]["start"] for e in build[1:]] + [end]
+        for k in range(len(build)):
+            pieces.append((SLIDE / f"chap_{no}_{i:02d}_{k:02d}.png", max(0.08, cuts[k + 1] - cuts[k])))
+    return pieces
+
+
 def esc_filter(path: Path) -> str:
     return str(path).replace("\\", "/").replace(":", r"\:")
 
@@ -892,10 +985,45 @@ def encode_stills(pieces: list[tuple[Path, float]], wav: Path | None, ass: Path 
     run(cmd)
 
 
-def render_all(script: dict) -> list[tuple[str, Path]]:
+def render_board_frames(no: str, chap_title: str, i: int, board: dict) -> None:
+    """渲染一块板的全部帧：静态板一帧；build 板每个阶段一帧（前缀累积、字号全程固定、顶对齐）。"""
+    stages = board_stages(board)
+    if len(stages) == 1:
+        im = compose_board(no, chap_title, board)
+        for d in (SLIDE, PREV):
+            im.save(d / f"chap_{no}_{i:02d}.png", quality=95)
+        print(f"slide {no}_{i:02d} {board['step']}", flush=True)
+        return
+    cols = int(board.get("build_cols") or 1)
+    gap = 18
+    note_h = 48 if board.get("note") else 0
+    max_h = INNER_B - INNER_T - note_h
+    final_lines = stages[-1]["math"]
+    if cols == 2:
+        half = math.ceil(len(final_lines) / 2)
+        col_w = (INNER_R - INNER_L - 70) // 2
+        size = min(
+            fit_fixed_size(final_lines[:half], col_w, max_h, gap),
+            fit_fixed_size(final_lines[half:], col_w, max_h, gap),
+        )
+    else:
+        size = fit_fixed_size(final_lines, INNER_R - INNER_L, max_h, gap)
+    for k, st in enumerate(stages):
+        sb = dict(st)
+        if cols == 2:
+            half = math.ceil(len(final_lines) / 2)
+            sb.pop("math", None)
+            sb["math_cols"] = [st["math"][:half], st["math"][half:]]
+        im = compose_board(no, chap_title, sb, fixed_math_size=size, top_align=True)
+        name = f"chap_{no}_{i:02d}_{k:02d}.png"
+        for d in (SLIDE, PREV):
+            im.save(d / name, quality=95)
+        print(f"slide {name[:-4]} {board['step']} #{k + 1}/{len(stages)} size={size}", flush=True)
+
+
+def render_all(script: dict) -> None:
     SLIDE.mkdir(parents=True, exist_ok=True)
     PREV.mkdir(parents=True, exist_ok=True)
-    made = []
     meta = script["meta"]
     title = card_title(meta)
     title.save(SLIDE / "card_title.png")
@@ -909,13 +1037,7 @@ def render_all(script: dict) -> list[tuple[str, Path]]:
     for ch in script["chapters"]:
         no = ch["no"]
         for i, board in enumerate(BOARDS[no]):
-            im = compose_board(no, ch["title"], board)
-            path = SLIDE / f"chap_{no}_{i:02d}.png"
-            im.save(path, quality=95)
-            im.save(PREV / f"chap_{no}_{i:02d}.png", quality=95)
-            made.append((f"{no}_{i:02d}", path))
-            print(f"slide {no}_{i:02d} {board['step']}", flush=True)
-    return made
+            render_board_frames(no, ch["title"], i, board)
 
 
 def main(preview: bool) -> None:
@@ -937,14 +1059,11 @@ def main(preview: bool) -> None:
         no = ch["no"]
         wav, items, dur = build_chapter_audio(no, len(ch["sentences"]))
         ass = write_ass(no, items, ch["sentences"])
-        spans = board_spans(BOARDS[no], items, dur)
-        pieces = []
-        for i, (_b, d) in enumerate(spans):
-            pieces.append((SLIDE / f"chap_{no}_{i:02d}.png", d))
+        pieces = chapter_pieces(no, BOARDS[no], items, dur)
         out = seg / f"chap_{no}.mp4"
         encode_stills(pieces, wav, ass, dur, out)
         segs.append(out)
-        print(f"chap {no} encoded {dur:.1f}s", flush=True)
+        print(f"chap {no} encoded {dur:.1f}s ({len(pieces)} frames)", flush=True)
     encode_stills([(SLIDE / "card_end.png", END_S)], None, None, END_S, seg / "card_end.mp4")
     segs.append(seg / "card_end.mp4")
     encode_stills([(SLIDE / "card_problems.png", SHEET_S)], None, None, SHEET_S, seg / "card_problems.mp4")
