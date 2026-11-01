@@ -195,3 +195,13 @@ ffmpeg 在 Python 3.12 的 imageio_ffmpeg 里：
 - 雅黑缺字形：⚠ ⟹ ⁻¹ ⏸ 全会变方块/警告，符号一律走 mathtext（`\Rightarrow` `\times` `\neq`），中文文本里用 → ≠ 等雅黑有的字符
 - concat 尾帧要在清单末尾重复一次（否则最后一帧时长丢失）；concat 总时长会比音频长出约一个尾帧时长，最终靠 `-shortest` 按音频截断，所以最后一个场景在音频时间轴上多垫 2 秒再截，结尾不突兀
 - 中途改场景时长后记得重跑 mux（时间轴在 mux 阶段才算），只重 render 不会改时长
+
+## 矩阵板书渲染（2026-11-01，matrix_axb 引入）
+
+mathtext 没有矩阵环境，matrix_axb 的 `make_clear.py` 新增 `render_matrix`：
+
+- 板书公式行改为 **token 列表**：`("t", tex, color)` 纯 mathtext；`("M", rows, color, delim)` 矩阵/行列式（delim: `bracket` 方括号 / `det` 竖线），由 `render_row` 水平拼装、垂直居中。`matrix_boards.py` 用 `T()` / `M()` 两个帮手构造 token
+- `draw_rows` 的行、`card_problems` 的公式位同样接受 token 列表；纯 `(tex, color)` 元组写法仍兼容
+- 行距 pitch=1.22×cell_h、pad_y=0.40×size——否则 "−2"（带负号高）和 "5"（矮）两行会贴死
+- **PIL 中文文本（caption/note/bullets/卡片标签）里禁用 ⁻¹ 等雅黑缺字形字符**，会渲染成 "∋1" 之类乱码；一律写「A逆」，上标交给 mathtext（`A^{-1}`）
+- 课后题数值（板书 docstring 有记录）：A=[[1,2],[2,5]] → X=A逆B=[[-1,2],[1,0]]；XA=B 且 B=diag(2,3) → X=BA逆=[[2,-2],[-3,6]]
