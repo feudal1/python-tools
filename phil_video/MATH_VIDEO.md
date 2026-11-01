@@ -205,3 +205,4 @@ mathtext 没有矩阵环境，matrix_axb 的 `make_clear.py` 新增 `render_matr
 - 行距 pitch=1.22×cell_h、pad_y=0.40×size——否则 "−2"（带负号高）和 "5"（矮）两行会贴死
 - **PIL 中文文本（caption/note/bullets/卡片标签）里禁用 ⁻¹ 等雅黑缺字形字符**，会渲染成 "∋1" 之类乱码；一律写「A逆」，上标交给 mathtext（`A^{-1}`）
 - 课后题数值（板书 docstring 有记录）：A=[[1,2],[2,5]] → X=A逆B=[[-1,2],[1,0]]；XA=B 且 B=diag(2,3) → X=BA逆=[[2,-2],[-3,6]]
+- **成片必须 faststart**（2026-11-01 踩坑）：concat `-c copy` 出的 MP4 moov 在文件尾，Windows 自带播放器/照片会"打不开"；最终 concat 命令要带 `-movflags +faststart`（make_clear.py 已加）。修复存量文件用 `ffmpeg -i in -c copy -movflags +faststart out`，秒级不重编

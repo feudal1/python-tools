@@ -953,7 +953,8 @@ def main(preview: bool) -> None:
     lst = seg / "list.txt"
     lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in segs), encoding="utf-8")
     outfile = ROOT / meta.get("outfile", "矩阵基础解矩阵方程AXB_公式清晰版.mp4")
-    run([str(FFMPEG), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(outfile)])
+    # faststart 把 moov 挪到文件头：concat -c copy 的成片不放这个，部分播放器会打不开
+    run([str(FFMPEG), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(outfile)])
     print(f"wrote {outfile}  {outfile.stat().st_size/1e6:.1f} MB", flush=True)
 
 
