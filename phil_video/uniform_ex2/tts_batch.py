@@ -15,7 +15,8 @@ import numpy as np
 import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent
-TTS_DIR = Path(r"E:\code\python-tools\ptools\tts")
+# 随仓库走：本文件在 <仓库根>/phil_video/<课>/，ptools 与 phil_video 同级，不写死盘符（两台机器布局不同）
+TTS_DIR = ROOT.parent.parent / "ptools" / "tts"
 GPT = TTS_DIR / "amatsukaze_ckpt" / "e10" / "amatsukaze-e10.ckpt"
 SOVITS = Path.home() / ".cache" / "gsv" / "s2Gv2ProPlus.pth"
 # 预设要点：音色参考 181-Intro；风格提示必须短（181-Sec1「いい風ね。」1.4s），
