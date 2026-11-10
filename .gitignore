@@ -109,3 +109,10 @@ ptools/tts/endfield_vfs/cmp/
 # 本机训练日志与终末地 VFS 提取数据（大产物，不入库）
 ptools/tts/amatsukaze_train_e10/
 ptools/tts/endfield_vfs/
+
+# 可可萝 TTS 训练素材与模型（2026-11-11，只入库脚本/清单/转写）
+ptools/tts/kokkoro/
+ptools/tts/kokkoro_wav/
+ptools/tts/kokkoro_data/
+ptools/tts/kokkoro_train/
+ptools/tts/kokkoro_ckpt/

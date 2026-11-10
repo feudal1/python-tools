@@ -1,5 +1,27 @@
 # TTS 模型训练（GPT-SoVITS）· 使用说明（跨机器）
 
+## ✅ 可可萝日语训练完成（2026-11-11，本机 GPU RTX 4060 Ti）
+
+- 数据：公主连结 BWIKI 可可萝页 76 条语音 mp3（patchwiki.biligame.com 直链），
+  `kokkoro_raw.json` 入库（api `action=parse&prop=text` 取 HTML 再按 `<tr>` 提取
+  `th` 标签 + `<audio src>` + `td` 中文台词）；`download_voices_kokkoro.py` 下载
+  （校验按 ID3/帧头不按大小——普攻吼声只有 4KB）
+- 转写：`transcribe_kokkoro.py` faster-whisper medium ja → 73 条（3 条纯受击音
+  无台词剔除），留档 `kokkoro_transcript.json` 人工修了 5 处误听
+- 8.6 分钟，中位 5.1s、最长 20.5s，未切片（分布已接近佩丽卡 v4 验收标准）
+- 训练：`train_kokkoro.py`（train_amatsukaze.py 复刻改名），GPU 10 epoch 约 4 分钟
+  产物 `kokkoro_ckpt/kokkoro-e{2,4,6,8,10}.ckpt`；声码器沿用预训练 s2Gv2ProPlus.pth
+- 试听 `kokkoro_base_test.wav`（e10）：频谱平坦度 0.278 ≈ 天津风成片 0.276，
+  whisper 回听全文无截断
+- 接入：`gsv.py` PRESETS 加 `kokkoro`（参照音 `kokkoro_wav/48_才能开花_2.wav` 3.8s
+  「もっともっと、主様の力になります」），调用时传 `gpt_model=kokkoro_ckpt/kokkoro-e10.ckpt`
+- **坑**：① GTA5 占 12GB 显存时 s1 GPU 训练 OOM + 0xC0000005 闪退（老教训复现）；
+  `CUDA_VISIBLE_DEVICES=""`/`-1` 都拦不住——train 脚本 `_base_env` 的
+  `setdefault("_CUDA_VISIBLE_DEVICES","0")` 会覆盖，GPU 被占时只能等空再训
+  ② inference_webui 的 `change_sovits_weights` 是 **generator**，必须
+  `list(...)` 耗尽才加载权重，且结尾 yield 引用 `prompt_text_update`，
+  调用时必须传 `prompt_language/text_language` 否则 UnboundLocalError
+
 ## 天津风日语：按佩丽卡电音结论重训 GPT（2026-10-18）
 
 电音出在微调声码器上。旧成片用 `amatsukaze-e60.ckpt` + `amatsukaze_e30_s660.pth`。

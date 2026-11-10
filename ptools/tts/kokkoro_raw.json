@@ -1,0 +1,382 @@
+[
+ {
+  "title": "羁绊2",
+  "text": "物理攻击力+15",
+  "audio": "https://patchwiki.biligame.com/images/pcr/0/0e/ng8rj9ap5fw2wawii2zgqe749jzmes7.mp3"
+ },
+ {
+  "title": "羁绊3",
+  "text": "物理攻击力+15",
+  "audio": "https://patchwiki.biligame.com/images/pcr/f/f7/nsia4jiqdk2holpkntgxgc6wpbywdif.mp3"
+ },
+ {
+  "title": "羁绊4_1",
+  "text": "物理攻击力+30",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/39/pr39rgvzw923e5mhfsobvez1hn6p0we.mp3"
+ },
+ {
+  "title": "羁绊4_2",
+  "text": "物理攻击力+30",
+  "audio": "https://patchwiki.biligame.com/images/pcr/c/ce/5xzkj2ef1b8k22xr6kjq79juzi79v6v.mp3"
+ },
+ {
+  "title": "羁绊4_3",
+  "text": "物理攻击力+30",
+  "audio": "https://patchwiki.biligame.com/images/pcr/1/1b/hutsnyxxwuapdheft8zth7n405rnta0.mp3"
+ },
+ {
+  "title": "羁绊5",
+  "text": "物理攻击力+40",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/ee/ixbme2fgduncwiq6dj5nnj2chzglrhq.mp3"
+ },
+ {
+  "title": "羁绊6",
+  "text": "物理攻击力+40、技能值自动回复+60",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/42/r7hksfxywqrbu4hw4gb3d3s4ec08okj.mp3"
+ },
+ {
+  "title": "羁绊7",
+  "text": "物理攻击力+40、技能值自动回复+60",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/6b/hchk6ho658mv9ab4r7cas3f2j113v7r.mp3"
+ },
+ {
+  "title": "羁绊8_1",
+  "text": "物理攻击力+80、技能值自动回复+90",
+  "audio": "https://patchwiki.biligame.com/images/pcr/1/14/9hwmb8m898qka8xgb7mtw1oxheeio5f.mp3"
+ },
+ {
+  "title": "羁绊8_2",
+  "text": "物理攻击力+80、技能值自动回复+90",
+  "audio": "https://patchwiki.biligame.com/images/pcr/2/23/ac4geo9gj942ls2mqnujqbki4cmqkdp.mp3"
+ },
+ {
+  "title": "羁绊8_3",
+  "text": "物理攻击力+80、技能值自动回复+90",
+  "audio": "https://patchwiki.biligame.com/images/pcr/f/f7/2n0yr1vtgsher1x4v8glcq4wv3acj4b.mp3"
+ },
+ {
+  "title": "羁绊9",
+  "text": "物理攻击力+80",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/b2/3oopi60s0urd7wc6v173jdwlljfd10r.mp3"
+ },
+ {
+  "title": "羁绊10",
+  "text": "物理攻击力+140",
+  "audio": "https://patchwiki.biligame.com/images/pcr/c/c4/46no5dybun8ucn0eucm41g109e9dg40.mp3"
+ },
+ {
+  "title": "羁绊11",
+  "text": "物理攻击力+140",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/69/ducrcn8ti9du54zerglab8sxml9l29i.mp3"
+ },
+ {
+  "title": "羁绊12_1",
+  "text": "物理攻击力+240、回复量上升+5",
+  "audio": "https://patchwiki.biligame.com/images/pcr/2/28/po7gw9igmhega3n3pl8519kozx73o4k.mp3"
+ },
+ {
+  "title": "羁绊12_2",
+  "text": "物理攻击力+240、回复量上升+5",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/4f/1225qc7u5paxx1wbd4j9i2ov15bgxzv.mp3"
+ },
+ {
+  "title": "羁绊12_3",
+  "text": "物理攻击力+240、回复量上升+5",
+  "audio": "https://patchwiki.biligame.com/images/pcr/0/05/nve0w87v2r5spdw9xrdptbtwgro6xi6.mp3"
+ },
+ {
+  "title": "UB_1",
+  "text": "2 → 1 → → 2 → → 1 ↻",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/43/nl29m42drytrl9t8jn09daljw39xrk8.mp3"
+ },
+ {
+  "title": "UB_2",
+  "text": "2 → 1 → → 2 → → 1 ↻",
+  "audio": "https://patchwiki.biligame.com/images/pcr/9/92/6lajnr528z7c4rhncbmjt6sz0gres8n.mp3"
+ },
+ {
+  "title": "UB_3",
+  "text": "2 → 1 → → 2 → → 1 ↻",
+  "audio": "https://patchwiki.biligame.com/images/pcr/2/2e/4nkovtxu9xxla5wkosc27id8ahut4yx.mp3"
+ },
+ {
+  "title": "UB6_1",
+  "text": "提升己方全体【4.5+4.5*技能等级】物理·魔法攻击力，持续18秒恢复自身【物理攻击力+12+12*技能等级】生命值",
+  "audio": "https://patchwiki.biligame.com/images/pcr/a/aa/bp57y9b0cl7x672cmqavvcu06mwihc6.mp3"
+ },
+ {
+  "title": "UB6_2",
+  "text": "提升己方全体【4.5+4.5*技能等级】物理·魔法攻击力，持续18秒恢复自身【物理攻击力+12+12*技能等级】生命值",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/60/qj5igcbk0y7r7ea4x0q4pps642sbevv.mp3"
+ },
+ {
+  "title": "UB6_3",
+  "text": "提升己方全体【4.5+4.5*技能等级】物理·魔法攻击力，持续18秒恢复自身【物理攻击力+12+12*技能等级】生命值",
+  "audio": "https://patchwiki.biligame.com/images/pcr/1/11/5f0min9ib61o8tyt1hqhhiefv8rjpf2.mp3"
+ },
+ {
+  "title": "技能1",
+  "text": "恢复自身【1.2*物理攻击力+14.4+14.4*技能等级】生命值恢复己方全体【0.5*物理攻击力+6+6*技能等级】生命值提升己方全体【18+18*技能等级】物理·魔法攻击力，持续18秒提升己方全体10技能值上升，持续18秒",
+  "audio": "https://patchwiki.biligame.com/images/pcr/d/dd/slswvb9hi7uq5eezqa58ztckmd5zent.mp3"
+ },
+ {
+  "title": "技能2",
+  "text": "改变自身位置到最近的敌人，技能结束后回到原位置对最近的敌人造成【1.6*物理攻击力+20+20*技能等级】物理伤害提升自身【11+11*技能等级】物理攻击力，持续12秒提升自身15技能值上升，持续12秒",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/4d/my47kt7a80fujw77275k358wmxx3f00.mp3"
+ },
+ {
+  "title": "普攻_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/ec/k614azsfdglrxu47yvhd560r96b2wwf.mp3"
+ },
+ {
+  "title": "普攻_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/be/i36ijpn1f3mucrpzv5h4pw017tomx4v.mp3"
+ },
+ {
+  "title": "普攻_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/ea/c70w8j63djb4noyvgcw5ox7at6huvyt.mp3"
+ },
+ {
+  "title": "受击_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/a/ad/t9hiyhl1ijhssbv67f9cxl2dshxy32c.mp3"
+ },
+ {
+  "title": "受击_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/d/de/1m2t90flo1h9fw9r8t3mtovwmvqd037.mp3"
+ },
+ {
+  "title": "受击_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/9/9d/cozuqua7jtf2xusgt96uw4a51md5bqb.mp3"
+ },
+ {
+  "title": "阵亡_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/4c/q1kz7xngzll2keiytb8a19aj1ucwag1.mp3"
+ },
+ {
+  "title": "阵亡_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/d/d3/683gg9k3oujz5shlhk3hjr0rdyyhups.mp3"
+ },
+ {
+  "title": "阵亡_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/37/7jby78l3361m7jsy5zev50rz5znrmbp.mp3"
+ },
+ {
+  "title": "第1/2/3波战斗_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/7/79/eancgjg2mhjd72r7cednqbo1sy9k80c.mp3"
+ },
+ {
+  "title": "第1/2/3波战斗_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/ee/5cq64a1pjn68csgwqmchh50gv0trmo3.mp3"
+ },
+ {
+  "title": "第1/2/3波战斗_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/d/db/ltg50ve5hg4qn57xt3gkjy2oeb1u0zd.mp3"
+ },
+ {
+  "title": "胜利_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/6c/3rqxm90nc4b02js6rtgm4seargqn94q.mp3"
+ },
+ {
+  "title": "胜利_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/35/ssqrfpmzr1wfv49j0c2to5k1smsujci.mp3"
+ },
+ {
+  "title": "胜利_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/5/50/6q1f15s3iahncukpq82ofgzt9d269lr.mp3"
+ },
+ {
+  "title": "失败_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/8/82/rd4nev5wr9h59v6dj2jv8kkgl5zsobt.mp3"
+ },
+ {
+  "title": "失败_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/6d/cjichfixir2yakbm70b0qkg9s74bud4.mp3"
+ },
+ {
+  "title": "失败_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/2/2d/jk31g3wzv62225yb5ba977yv48d9a2f.mp3"
+ },
+ {
+  "title": "applaud",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/3b/3qtxdkm49ee3ty05euwp5tz4fzhf6qk.mp3"
+ },
+ {
+  "title": "thanks",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/42/h5m6pbozdc1vsk9e9zp84nqa32dj00k.mp3"
+ },
+ {
+  "title": "战斗开始",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/1/1a/d66licy7ooq1u3s88lpkx3di1tkzd66.mp3"
+ },
+ {
+  "title": "才能开花_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/60/rpvbr5wpvk86ln1v0qjdzxkrb4i6pna.mp3"
+ },
+ {
+  "title": "才能开花_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/bb/q54eiffmxs62zt4zf2lzy0pt3asflvz.mp3"
+ },
+ {
+  "title": "才能开花_3",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/b1/knv6n7tddbhwpt450y1v8qu3h0ap7gj.mp3"
+ },
+ {
+  "title": "才能开花_4",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/b3/d1izss4h16mudya1ghwnb1zkppm5sx7.mp3"
+ },
+ {
+  "title": "才能开花_5",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/0/00/jgslaca070ph6p3ir6zrqxbnc0yo8s7.mp3"
+ },
+ {
+  "title": "Cygames_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/7/79/1vcfro3adoju80jafssh2tb21pid8ya.mp3"
+ },
+ {
+  "title": "Cygames_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/5/5b/mytise7zu0x8fk3jinavxg47k2skinw.mp3"
+ },
+ {
+  "title": "立绘1星_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/c/c1/8dhhmj9msko158qtt8z6fo7fn2fga0n.mp3"
+ },
+ {
+  "title": "立绘1星_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/2/2c/mf5co8wejcf7o2ghvb3lctot2j5u7vb.mp3"
+ },
+ {
+  "title": "立绘1星_3",
+  "text": "就让身为引导者的我全力支持主人吧",
+  "audio": "https://patchwiki.biligame.com/images/pcr/c/c5/afuutbu6h2xz2wl6rah6icjmr70ckno.mp3"
+ },
+ {
+  "title": "立绘1星_4",
+  "text": "主人，肚子饿不饿？任何事都要先填饱肚子再说",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/3a/ofmvyhkw14is9m3bz7iuhl9zgbgarn9.mp3"
+ },
+ {
+  "title": "立绘1星_5",
+  "text": "看来是累了呢管理健康也是我的职责要是有什么吩咐请尽管说",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/e1/2m6bkk6oakjbtv8puhkh7zutcv4tomj.mp3"
+ },
+ {
+  "title": "立绘1星_6",
+  "text": "能够服侍主人这样温柔的人，我真是个幸福的人",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/e4/hsu7klu5azejz0x7hbu179mns0zl4ed.mp3"
+ },
+ {
+  "title": "立绘1星_7",
+  "text": "请让我像主人的夫人一样来服侍主人吧♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/1/1b/hv3c0rfsunc94wc90nf65o02m2mul0y.mp3"
+ },
+ {
+  "title": "立绘1星_8",
+  "text": "生日快乐♪生日快乐♪不管说多少次都觉得不够……主人，生日快乐♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/5/55/44nqm9ijwex3ndgebad5heigfu6uj8v.mp3"
+ },
+ {
+  "title": "立绘3星_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/3d/7yd3tcftjsv3tl0n311t7wlx9y9cwj6.mp3"
+ },
+ {
+  "title": "立绘3星_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/b/b8/cc47isbsi9rk96zlu35iqxban7l9nqs.mp3"
+ },
+ {
+  "title": "立绘3星_3",
+  "text": "为了与主人相遇做准备，我从小时候起就和精灵交谈请尽管使唤我吧",
+  "audio": "https://patchwiki.biligame.com/images/pcr/e/e0/tu0l5yya3jcud3gj1ry6xn9acenlix9.mp3"
+ },
+ {
+  "title": "立绘3星_4",
+  "text": "被主人注视着，精灵们好像也很高兴♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/5/52/bi0172joiggsu6tdese6ql0d3fo1dpc.mp3"
+ },
+ {
+  "title": "立绘3星_5",
+  "text": "我会与大自然一同助主人一臂之力",
+  "audio": "https://patchwiki.biligame.com/images/pcr/7/74/imetq9i1lns942dncw37bt4lx37oj0b.mp3"
+ },
+ {
+  "title": "立绘3星_6",
+  "text": "我从年幼时起就一直期待着能够服侍主人",
+  "audio": "https://patchwiki.biligame.com/images/pcr/9/9d/fuqdulke3xfafogrx03gvjvr6c10xvh.mp3"
+ },
+ {
+  "title": "立绘3星_7",
+  "text": "有什么事就请呼唤我我会全心全意地回应主人的要求",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/4a/0fbtrpn0xvjpjkbth9p97919lx5jy36.mp3"
+ },
+ {
+  "title": "立绘3星_8",
+  "text": "主人诞生于世上的这一天，对我来说是最为宝贵的一天请让我为你献上忠心的祝福生日快乐♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/0/07/ac6ilroj76ljy4hl8lj99csvn2eeqwl.mp3"
+ },
+ {
+  "title": "立绘6星_1",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/5/54/k92gdkd59ifr9ps3424zcwjzviff7cy.mp3"
+ },
+ {
+  "title": "立绘6星_2",
+  "text": "",
+  "audio": "https://patchwiki.biligame.com/images/pcr/6/6f/6f28g44kecjbtbnoxqj50mc5ut0ycmy.mp3"
+ },
+ {
+  "title": "立绘6星_3",
+  "text": "是与主人的情谊催生出了这般的力量吧。主人……从今往后也请一直让我陪伴在您身边♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/44/r0bnnsadtdrojn3x2b5bex1tdxih4vq.mp3"
+ },
+ {
+  "title": "立绘6星_4",
+  "text": "我的感情，得到了精灵们的回应……有了这股力量，今后就能更好地服侍主人了♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/45/27012tvqhyvgyxhnqc1vy4x8nydh1s4.mp3"
+ },
+ {
+  "title": "立绘6星_5",
+  "text": "多么轻柔的微风…呵呵……简直就像是精灵们在为我和主人送来祝福呢♪",
+  "audio": "https://patchwiki.biligame.com/images/pcr/3/33/i962y3j0izw1houw8q7oodl9o85zazk.mp3"
+ },
+ {
+  "title": "立绘6星_6",
+  "text": "花瓣宛如新娘的捧花……我和主人也……哈！我、我竟然，会去想象这么逾矩的事情……",
+  "audio": "https://patchwiki.biligame.com/images/pcr/7/7f/745kg6drggwm0egv87kfbvu6wqica27.mp3"
+ },
+ {
+  "title": "立绘6星_7",
+  "text": "有了这股力量，就能更加周到地照顾主人了。自早至晚，全都交给我吧。",
+  "audio": "https://patchwiki.biligame.com/images/pcr/4/4f/0m9u0ldxpiu99a56s7g1b05i1hgl3ib.mp3"
+ }
+]

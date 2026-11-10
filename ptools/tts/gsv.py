@@ -60,6 +60,14 @@ PRESETS: dict[str, dict[str, str]] = {
         "prompt_text": "陽炎型駆逐艦九番艦の天津風です。次世代の艦隊型駆逐艦のための新型高温高圧缶のテストベッドを務めたのよ。データはしっかりとって、島風に渡したわ。幾多のピンチも頑張って乗り越えたのよ。大変だったんだから。",
         "label": "舰队收藏 天津风",
     },
+    "kokkoro": {
+        # 微调模型 kokkoro_ckpt/kokkoro-e10.ckpt（GPT only，声码器预训练）；
+        # 参考音频走主页语音，需配合 gpt_model 参数食用
+        "spk_audio": "kokkoro_wav/48_才能开花_2.wav",
+        "prompt_audio": "kokkoro_wav/48_才能开花_2.wav",
+        "prompt_text": "もっともっと、主様の力になります",
+        "label": "公主连结 可可萝（伊藤美来）",
+    },
     "perlica": {
         # 微调模型见 game_buddy/config.yaml 的 gsv_gpt_model/gsv_sovits_model；
         # 这里的参考音频走韩语，需配合 perlica_ckpt 下的模型食用
