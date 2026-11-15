@@ -116,3 +116,9 @@ ptools/tts/kokkoro_wav/
 ptools/tts/kokkoro_data/
 ptools/tts/kokkoro_train/
 ptools/tts/kokkoro_ckpt/
+
+# 伊落玛丽 TTS 素材与社区模型（2026-11-15，社区非商用资源不入库，脚本/清单入库）
+ptools/tts/mari/
+ptools/tts/mari_wav/
+ptools/tts/mari_ckpt/
+ptools/tts/mari_ref/

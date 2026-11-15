@@ -68,6 +68,15 @@ PRESETS: dict[str, dict[str, str]] = {
         "prompt_text": "もっともっと、主様の力になります",
         "label": "公主连结 可可萝（伊藤美来）",
     },
+    "mari": {
+        # 社区现成 v2 模型 mari_ckpt/mari-e10.ckpt + mari_e10_s190.pth
+        # （HF UnlimitedBurst/GPT-SoVITS 蔚蓝档案包），参照音 SchaleDB 官方语音；
+        # 需配合 gpt_model/sovits_model 参数食用
+        "spk_audio": "mari_wav/27_UILobbyEnter1.wav",
+        "prompt_audio": "mari_wav/27_UILobbyEnter1.wav",
+        "prompt_text": "おかえりなさい、先生。今日もお会いできて嬉しいです。",
+        "label": "蔚蓝档案 伊落玛丽（小泽亚李）",
+    },
     "perlica": {
         # 微调模型见 game_buddy/config.yaml 的 gsv_gpt_model/gsv_sovits_model；
         # 这里的参考音频走韩语，需配合 perlica_ckpt 下的模型食用
