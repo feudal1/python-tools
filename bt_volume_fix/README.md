@@ -6,7 +6,7 @@ Windows 注册表（`MMDevices` / `Bluetooth\Audio\AVRCP`）不保存按设备�
 
 ## 行为
 
-- 检测 EM037 音乐端点（`MMDevices\Audio\Render\{b3f2d3c2-...}`）从断开变激活
+- 检测 EM037 / S25e-30 音乐端点（按友好名匹配 `MMDevices\Audio\Render` 下的端点，GUID 变了也能跟上）从断开变激活
 - 等 2.5 秒（让耳机先把 50 推上来），设音量为 6
 - 之后 25 秒守护期内被推高就再压回；过了守护期不再干预手动调节
 - 单实例（全局互斥体），重复启动自动退出
@@ -31,9 +31,10 @@ Unregister-ScheduledTask -TaskName 'BT-Earphone-Volume-Fix' -Confirm:$false
 
 编辑 `bt_volume_fix.ps1` 顶部配置：
 
-- `$endpointGuids`：端点 GUID 从
-  `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{GUID}\Properties`
-  的友好名（如 "BH919 Stereo"）对应 GUID 查到，或跑 `Get-PnpDevice -Class Bluetooth` 配 MAC 对照
+- `$endpointNamePatterns`：耳机端点友好名片段（正则），如 `'EM037'`、`'S25e-30'`；
+  友好名在 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{GUID}\Properties`
+  的 `{a45c254e-df1c-4efd-8020-67d146a850e0},2` 值里，即系统声音设置里显示的设备名
+- `$endpointGuids`：备用，直接写死端点 GUID（一般用不到，重新配对 GUID 会变）
 - `$targetVolume`：目标音量（6/100 = `0.06`）
 
 改完重启任务：

@@ -14,7 +14,13 @@
 $ErrorActionPreference = 'Continue'
 
 # ---------- 配置 ----------
-# EM037 音乐端点（MMDevices\Audio\Render 下的 GUID）；如需管其他耳机/通话端点，往数组里加
+# 按端点友好名（Properties 里的 PKEY_Device_FriendlyName，如 "EM037"/"S25e-30"）匹配，
+# 重新配对/换机后 GUID 会变，按名匹配不会再静默失效；如需管其他耳机往数组里加名字片段
+$endpointNamePatterns = @(
+    'EM037',
+    'S25e-30'
+)
+# 也可直接写死端点 GUID 补充（一般用不到）
 $endpointGuids = @(
     '{b3f2d3c2-4554-4093-aa1a-15f4a9a4a5da}'
 )
@@ -89,6 +95,20 @@ function Get-EndpointState([string]$guid) {
     (Get-ItemProperty ("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\" + $guid) -Name DeviceState -ErrorAction SilentlyContinue).DeviceState
 }
 
+# 每轮重新解析受管端点：写死的 GUID + 友好名匹配到的 GUID
+function Resolve-Endpoints {
+    $guids = @{}
+    foreach ($g in $endpointGuids) { $guids[$g] = $true }
+    Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' -ErrorAction SilentlyContinue | ForEach-Object {
+        $p = Get-ItemProperty (Join-Path $_.PSPath 'Properties') -ErrorAction SilentlyContinue
+        $name = $p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'
+        foreach ($pat in $endpointNamePatterns) {
+            if ($name -match $pat) { $guids[$_.PSChildName] = $true; break }
+        }
+    }
+    $guids.Keys
+}
+
 # 连接后的守护流程：先等耳机把 50 推上来，再设回 6，守护期内被推高就压回
 function Invoke-Enforce([string]$guid) {
     $id = '{0.0.0.00000000}.' + $guid
@@ -119,16 +139,16 @@ if (-not $mutex.WaitOne(0)) { exit }
 Write-Log 'watcher started'
 
 $prev = @{}
-foreach ($g in $endpointGuids) { $prev[$g] = Get-EndpointState $g }
+foreach ($g in (Resolve-Endpoints)) { $prev[$g] = Get-EndpointState $g }
 
 # 启动时耳机已连着（如开机前就连上），也执行一次
-foreach ($g in $endpointGuids) {
+foreach ($g in $prev.Keys) {
     if ($prev[$g] -eq 1) { Invoke-Enforce $g }
 }
 
 while ($true) {
     Start-Sleep -Milliseconds $pollMs
-    foreach ($g in $endpointGuids) {
+    foreach ($g in (Resolve-Endpoints)) {
         $s = Get-EndpointState $g
         if ($s -eq 1 -and $prev[$g] -ne 1) { Invoke-Enforce $g }
         $prev[$g] = $s
