@@ -1,0 +1,68 @@
+# 树莓派 USB-SSD 启动部署笔记（JMicron UAS + 首启残留双坑）
+
+> 2026-11-17 调通：树莓派 + 128G SSD（JMicron JMS578 硬盘盒，VID:PID=`152d:0578`）跑 Raspberry Pi OS（bookworm），主机名 `feudal`。
+> 全程 Windows 上离线修 bootfs 完成，没接串口。
+
+## 结论速查
+
+最终生效的 `cmdline.txt`（bootfs 根目录，整文件就一行，参数空格分隔）：
+
+```
+console=serial0,115200 console=tty1 root=PARTUUID=<各自的> rootfstype=ext4 fsck.repair=yes rootwait usb-storage.quirks=152d:0578:u plymouth.ignore-serial-consoles cfg80211.ieee80211_regdom=CN
+```
+
+`config.txt` 追加 `enable_uart=1`（留着串口调试后门，无害）。
+
+## 坑 1：JMicron JMS578 的 UAS 在派上跑崩
+
+- **症状**：开机卡死，屏幕滚 `Controller never released inhibit bit(s)` + `I/O error, dev sda, sector NNNN op 0x0:(READ)`。
+- **判断**：盘插 Windows，分区表正常（512M FAT32 `bootfs` + 大块 `Unknown`=ext4），报错扇区在 Windows 下裸读也正常 → **不是盘坏，是转接桥 UAS 模式和派不兼容**。JMS578 是树莓派上最经典的 UAS 翻车芯片。
+- **修**：`cmdline.txt` 加 `usb-storage.quirks=152d:0578:u`，强制回 usb-storage(BOT) 模式。速度略降，换稳定。
+- 查 VID:PID（Windows PowerShell）：
+
+  ```powershell
+  Get-PnpDeviceProperty -InstanceId '<SCSI设备ID>' -KeyName 'DEVPKEY_Device_Parent'
+  # 得到 USB\VID_152D&PID_0578\...
+  ```
+
+- quirks 还不够再依次试：换足功率电源 → 插 USB 2.0 黑口 → 硬盘盒独立供电 hub。
+
+## 坑 2：首启跑完了，但 cmdline 清理残留 → 二次开机黑屏
+
+- **症状**：quirks 修好后第一次开机能跑，之后黑屏、无 SSH、连不上 WiFi、网段里扫不到。
+- **根因**：首启该清理的三参数没清掉，留在 cmdline.txt 里：
+
+  ```
+  systemd.run=/boot/firmware/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target
+  ```
+
+  二次开机又进 `kernel-command-line.target` 这个最小 target → 去找已被 firstrun 自删的 `firstrun.sh` → 找不到、success_action 不触发 → **卡在最小 target 永远不进正常系统**。看起来就是黑屏死机，其实系统「活着」但没起任何服务。
+- **修**：bootfs 插回电脑，把上面三个 `systemd.*` 参数从 `cmdline.txt` 整行删掉。
+
+## 首启进度判读标记（bootfs 是 FAT32，Windows 直接看）
+
+不开机也能判断首启跑到哪步：
+
+| 标记 | 含义 |
+|---|---|
+| `firstrun.sh` 还在 + cmdline 有 `resize` | 首启没跑成（多半死在坑 1） |
+| `firstrun.sh` 已删 | firstrun 跑完（主机名/SSH/WiFi 已写好） |
+| `resize` 关键字消失 + PARTUUID 变了 | 分区扩容完成（resize 重写分区表换新 PARTUUID） |
+| cmdline 多出 `cfg80211.ieee80211_regdom=CN` | `set_wlan` 的 country 参数生效过 |
+| `systemd.*` 参数还在 | 清理步骤没跑 → 会中坑 2 |
+
+其他可验证的：扇区号 × 512 = 字节偏移，PowerShell `[System.IO.File]::OpenRead('\\.\PhysicalDriveN')` + `Position` + `Read` 可在 Windows 下定点裸读验证坏道嫌疑。
+
+## 部署时的预期行为
+
+- Imager 写的 `firstrun.sh` 首启做三件事：设主机名、enable ssh、写 WiFi nmconnection（`imager_custom` 分支），最后 `rm -f` 自己。
+- 首启完成后 `systemd.run_success_action=reboot` **自动重启一次是正常流程**，不是又坏了。
+- `ssh.txt`（空文件）+ `userconf.txt` 是 Imager 写的 SSH/账号配置，别删。
+- `network-config` 全注释是正常模板，RPi OS 实际用 NetworkManager 的 `preconfigured.nmconnection`（在 ext4 rootfs 里，Windows 看不到）。
+
+## 排查手段备忘
+
+- **看派在不在网**：本机 ping 主机名不通不代表死机（不在同一 WiFi 就永远不通）。可靠做法：本机 IP 段并发 ping 扫全段，再 `arp -a` 查树莓派 OUI：`b8-27-eb` / `dc-a6-32` / `e4-5f-01` / `d8-3a-dd` / `28-cd-c1` / `2c-cf-67`。
+- **串口看启动日志**（系统没起来时唯一可靠窗口）：`enable_uart=1` + cmdline 有 `console=serial0,115200`，USB-TTL 适配器接 GPIO14(TX, pin8)/GPIO15(RX, pin10)/GND(pin6)，115200 8N1，3V3 脚别接。PuTTY 开 COM 口即看。
+- **去 `quiet splash`**：排障期在 cmdline 里删掉这两个参数，错误直接上屏；稳定后可加回。
+- **网线直连**：派和电脑对插网线，两头配同段静态 IP 直接 SSH，绕开 WiFi 不确定性。
