@@ -60,6 +60,15 @@ console=serial0,115200 console=tty1 root=PARTUUID=<各自的> rootfstype=ext4 fs
 - `ssh.txt`（空文件）+ `userconf.txt` 是 Imager 写的 SSH/账号配置，别删。
 - `network-config` 全注释是正常模板，RPi OS 实际用 NetworkManager 的 `preconfigured.nmconnection`（在 ext4 rootfs 里，Windows 看不到）。
 
+## 换 U 盘当启动盘（重刷流程，2026-11-17 验证）
+
+- 62G HP U 盘（`VID:PID=03f0:2003`，同样要走 `usb-storage.quirks` 禁 UAS，quirks 可逗号串多个：`usb-storage.quirks=152d:0578:u,03f0:2003:u`），另加 `rootdelay=15` 给枚举时间。
+- **别把别的盘的 bootfs 整盘照搬**：`root=PARTUUID=` 指向原盘分区表直接起不来；rootfs 的 fstab 也按 by-partuuid 找分区，mount 失败→systemd-udevd 等一连串服务全 FAILED→连 emergency 都进不去。要换启动介质就重刷镜像。
+- 无 Imager 裸刷：镜像下 xz 用 Python `lzma` 解压流式写 `\\.\PhysicalDriveN`；写之前要 `diskpart clean`（ removable 盘不能 Set-Disk -IsOffline，挂载的卷会导致 Bad file descriptor）。写完 `Update-Disk` 即识别新分区。
+- TUNA 有镜像：`mirrors.tuna.tsinghua.edu.cn/raspberry-pi-os-images/`，国内直连快。
+- **Trixie 镜像自带 cloud-init**：bootfs 的 `user-data`/`network-config`/`meta-data` 是模板，直接替换成真实配置（hostname/users/passwd hash + wifi netplan）即可完成初始化，**比 firstrun.sh 链路干净**，不再需要 `systemd.run`/`systemd.unit` 参数（也就不会踩坑 2）。再补 `userconf.txt` + `ssh.txt`（空文件）双保险：建用户、开 SSH 都有独立兜底。
+- 刷好的 cmdline 参考：`console=serial0,115200 console=tty1 root=PARTUUID=<镜像自带> rootfstype=ext4 fsck.repair=yes rootwait resize usb-storage.quirks=03f0:2003:u rootdelay=15`。
+
 ## 排查手段备忘
 
 - **看派在不在网**：本机 ping 主机名不通不代表死机（不在同一 WiFi 就永远不通）。可靠做法：本机 IP 段并发 ping 扫全段，再 `arp -a` 查树莓派 OUI：`b8-27-eb` / `dc-a6-32` / `e4-5f-01` / `d8-3a-dd` / `28-cd-c1` / `2c-cf-67`。
