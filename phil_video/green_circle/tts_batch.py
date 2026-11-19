@@ -1,8 +1,11 @@
-"""逐句合成旁白（天津风 GPT-SoVITS 微调模型），落盘 wav + manifest.json。
+"""逐句合成旁白（伊落玛丽 GPT-SoVITS 社区 v2 模型），落盘 wav + manifest.json。
 
 用法（Python 3.12 全局，需 gsv-tts-lite/torch/soundfile）：
   python tts_batch.py 1      # 只合成第 1 章（校准语速）
   python tts_batch.py        # 全量（断点续跑：已有 wav 自动跳过）
+
+v1 用天津风（amatsukaze e10 + s2Gv2ProPlus，见 git 历史）；
+v2 起换蔚蓝档案伊落玛丽（HF UnlimitedBurst 蔚蓝档案包），与线性代数合集同音色。
 """
 from __future__ import annotations
 
@@ -17,13 +20,12 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parent
 # 随仓库走：本文件在 <仓库根>/phil_video/<课>/，ptools 与 phil_video 同级，不写死盘符（两台机器布局不同）
 TTS_DIR = ROOT.parent.parent / "ptools" / "tts"
-GPT = TTS_DIR / "amatsukaze_ckpt" / "e10" / "amatsukaze-e10.ckpt"
-SOVITS = Path.home() / ".cache" / "gsv" / "s2Gv2ProPlus.pth"
-# 预设要点：音色参考 181-Intro；风格提示必须短（181-Sec1「いい風ね。」1.4s），
-# 长 LibIntro 提示会吃掉 GPT 生成预算导致长句截尾
-SPK = TTS_DIR / "181-Intro.mp3"
-PROMPT = TTS_DIR / "181-Sec1.mp3"
-PROMPT_TEXT = "いい風ね。"
+GPT = TTS_DIR / "mari_ckpt" / "mari-e10.ckpt"
+SOVITS = TTS_DIR / "mari_ckpt" / "mari_e10_s190.pth"
+# 参照音用 SchaleDB 官方语音 27_UILobbyEnter1（4.9s，引擎 3~10s 最佳区间）
+SPK = TTS_DIR / "mari_wav" / "27_UILobbyEnter1.wav"
+PROMPT = TTS_DIR / "mari_wav" / "27_UILobbyEnter1.wav"
+PROMPT_TEXT = "おかえりなさい、先生。今日もお会いできて嬉しいです。"
 
 AUDIO_DIR = ROOT / "audio"
 
