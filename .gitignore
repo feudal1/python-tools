@@ -122,3 +122,8 @@ ptools/tts/mari/
 ptools/tts/mari_wav/
 ptools/tts/mari_ckpt/
 ptools/tts/mari_ref/
+
+# AI 翻唱（2026-11-21）：RVC venv / 角色模型 / 翻唱产物不入库
+.venv-rvc/
+ptools/tts/rvc_models/
+ptools/tts/covers/
