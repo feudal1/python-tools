@@ -70,9 +70,7 @@ def run(src: Path, outdir: Path):
     voc = mdx_stem(voc_m, voc_cfg, a44)
     inst_m, inst_cfg = _load(INST)
     inst = mdx_stem(inst_m, inst_cfg, a44)
-    # Inst 直出 + 原曲-人声残差 取平均，补 Inst 模型漏掉的尾音
-    resid = a44 - voc
-    inst = (inst + resid) * 0.5
+    # 别再混 原曲-人声 残差：没分干净的原唱会被加回去（成品里原唱人声过大就是这么来的）
     for name, x in [("vocals", voc), ("inst", inst)]:
         p = np.abs(x).max() or 1.0
         if p > 1.0:

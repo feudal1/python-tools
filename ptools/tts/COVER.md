@@ -52,6 +52,9 @@ cd E:\code\python-tools
 ## 经验
 
 - **变调**：男声源→女声模型 `--pitch 12`（EXO 实测 f0 245→447Hz）。
-- 分离是双模型：Voc_FT 出人声、Inst_HQ_4 出伴奏，再与原曲-人声残差取平均补尾音。
+- 分离是双模型：Voc_FT 出人声、Inst_HQ_4 出伴奏。**别用 原曲-人声 残差补伴奏**——
+  没分干净的原唱会被加回去，成品里原唱人声过大就是踩过这个。
+- 混音：换声干声比伴奏低很多，两轨各先 loudnorm（人声 -16 / 伴奏 -19 LUFS）再 amix。
+  双输入直接喂 loudnorm 会在 EOF 触发 ffmpeg `best_input` assert，必须分步。
 - RVC 推理参数：rmvpe 提取基频、index_rate 0.7、protect 0.5（默认）。
 - 网络：HF 走 hf-mirror.com；PyPI 走 tuna；github raw / download.pytorch.org 不通。

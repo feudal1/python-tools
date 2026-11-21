@@ -102,13 +102,21 @@ def step_mix(voc_mari: Path, inst: Path, outdir: Path, name: str) -> Path:
     if mp3.exists():
         return mp3
     mix = outdir / f"{name}.wav"
-    # 人声 -2dB 伴奏混一起，loudnorm 到 -14 LUFS 防爆音
-    run([FFMPEG, "-y",
-         "-i", str(voc_mari), "-i", str(inst),
-         "-filter_complex",
-         "[0:a]volume=1.0[v];[1:a]volume=0.9[i];[v][i]amix=inputs=2:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11",
-         "-ar", str(SR), str(mix)])
+    # 换声干声 RMS 远低于伴奏：两轨先各自 loudnorm 到目标响度（人声高 ~3dB）再 amix。
+    # 双输入直接喂 loudnorm 会在 EOF 触发 ffmpeg assert，必须分步跑。
+    voc_n, inst_n = outdir / "_voc_n.wav", outdir / "_inst_n.wav"
+    run([FFMPEG, "-y", "-i", str(voc_mari), "-af",
+         "loudnorm=I=-16:TP=-2:LRA=11", "-ar", str(SR), str(voc_n)])
+    run([FFMPEG, "-y", "-i", str(inst), "-af",
+         "loudnorm=I=-19:TP=-2:LRA=11", "-ar", str(SR), str(inst_n)])
+    run([FFMPEG, "-y", "-i", str(voc_n), "-i", str(inst_n),
+         "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0",
+         "-ar", str(SR), str(outdir / "_mix_raw.wav")])
+    run([FFMPEG, "-y", "-i", str(outdir / "_mix_raw.wav"),
+         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", str(SR), str(mix)])
     run([FFMPEG, "-y", "-i", str(mix), "-codec:a", "libmp3lame", "-b:a", "320k", str(mp3)])
+    for t in (voc_n, inst_n, outdir / "_mix_raw.wav"):
+        t.unlink(missing_ok=True)
     print("mix ->", mp3)
     return mp3
 
