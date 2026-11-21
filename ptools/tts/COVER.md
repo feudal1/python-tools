@@ -1,8 +1,17 @@
 # AI 翻唱（RVC 换声管线）
 
-原曲 → 人声/伴奏分离 → RVC 角色换声 → 混音出 mp3。
+原曲 → RoFormer 分离 → 主/和声拆分 → 去混响 → RVC 角色换声 → 人声效果 → 混音出 mp3。
+对齐 AICoverGen 流程（deepwiki.com/SociallyIneptWeeb/AICoverGen）。
 2026-11-21 部署验证曲：EXO《顺其自然 / Been Through》→ 伊落玛丽，
 产物 `ptools/tts/covers/been_through/been_through_mari.mp3`。
+
+## 管线要点（「唱不清词」的修法）
+
+- **多人团歌必须把和声拆开**：EXO 九人和声层叠，整个 vocal stem 进 RVC 出来就是含糊哼唱。
+  karaoke 模型吃人声轨 → `(vocals)`=主唱、另一轨=和声；只转主唱，和声原版混回（还保住合唱厚度）。
+- **主唱先去混响再进 RVC**：混响会糊咬字。
+- **换声干声要挂效果链**：高通 90Hz + 压缩 4:1(-15dB) + 轻混响（room 0.2/wet 0.22），
+  纯干声贴伴奏上很假（pedalboard）。
 
 ## 角色模型
 
@@ -14,9 +23,14 @@ RVC 版本由 `ai_cover.py` 按 `enc_p.emb_phone` 维度自动判（256→v1 / 7
 
 ## 环境（两个 venv，复用仓库根）
 
-- **`.venv`（主）**：`yt-dlp`（B站下曲）+ `librosa/soundfile` + `ffmpeg.exe`（venv Scripts 自带）
-  + MDX 分离模型 `~/.cache/mdx/UVR-MDX-NET-{Voc_FT,Inst_HQ_4}.pt/.json`
-  （hf-mirror.com/mediainbox/uvr-mdx-models，github 不通所以没用 audio-separator 包）。
+- **`.venv`（主）**：`yt-dlp`（B站下曲）+ `audio-separator` + `pedalboard` + `ffmpeg.exe`
+  + RoFormer 模型 `~/.cache/audio-separator/`：
+    `mel_band_roformer_{vocals,instrumental}_becruily`（分离）、
+    `bs_roformer_karaoke_frazer_becruily`（主唱/和声拆分）、
+    `deverb_bs_roformer_8_384dim_10depth`（去混响）。
+    全部手动 hf-mirror 下载（github 不通）；目录里 `download_checks.json`
+    是**全键空壳**（vr/mdx/demucs/mdx23c/roformer 各 download_list 给 `{}`），
+    防它联网查表报 KeyError。旧 MDX torchscript 版在 `~/.cache/mdx/`（mdx_stems.py 备用）。
 - **`.venv-rvc`（翻唱专用，py3.10）**：`rvc-python` + `torch 2.4.1+cu121`。
   基座 `Lib/site-packages/rvc_python/base_model/`（hubert_base.pt + rmvpe.pt/onnx，
   hf-mirror `Daswer123/RVC_Base` 预下载，rvc-python 自己下会撞 huggingface.co 墙）。
@@ -42,19 +56,20 @@ cd E:\code\python-tools
 # 分步
 ... ai_cover.py download <源>
 ... ai_cover.py separate <src.wav>
-... ai_cover.py convert <vocals.wav> [--pitch 12] [--model IochiMari]
-... ai_cover.py mix <vocals_IochiMari.wav>
+... ai_cover.py convert <lead_dry.wav> [--pitch 12] [--model IochiMari]
+... ai_cover.py fx <*_vocal.wav>
+... ai_cover.py mix <*_vocal_fx.wav> --name <曲名>
 ```
 
-产物 `ptools/tts/covers/<name>/`：`src.wav`（原曲）、`vocals.wav`+`inst.wav`（分离）、
-`<name>_IochiMari_vocal.wav`（换声）、`<name>.wav/.mp3`（成品）。
+产物 `ptools/tts/covers/<name>/`：`src.wav`（原曲）、`inst.wav`、
+`vocals.wav`/`lead.wav`/`backing.wav`/`lead_dry.wav`（分离链）、
+`<name>_IochiMari_vocal.wav`（换声）→ `_vocal_fx.wav`（效果）→ `<name>.wav/.mp3`。
 
 ## 经验
 
 - **变调**：男声源→女声模型 `--pitch 12`（EXO 实测 f0 245→447Hz）。
-- 分离是双模型：Voc_FT 出人声、Inst_HQ_4 出伴奏。**别用 原曲-人声 残差补伴奏**——
-  没分干净的原唱会被加回去，成品里原唱人声过大就是踩过这个。
-- 混音：换声干声比伴奏低很多，两轨各先 loudnorm（人声 -16 / 伴奏 -19 LUFS）再 amix。
+- RVC 参数按 AICoverGen 默认：rmvpe、index_rate 0.5、protect 0.33、rms_mix 0.25。
+- **别用 原曲-人声 残差补伴奏**——没分干净的原唱会被加回去（成品原唱过大踩过）。
+- 混音：换声主唱 -16 / 和声 -19 / 伴奏 -19 LUFS 各自 loudnorm 再 amix；
   双输入直接喂 loudnorm 会在 EOF 触发 ffmpeg `best_input` assert，必须分步。
-- RVC 推理参数：rmvpe 提取基频、index_rate 0.7、protect 0.5（默认）。
 - 网络：HF 走 hf-mirror.com；PyPI 走 tuna；github raw / download.pytorch.org 不通。
