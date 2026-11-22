@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>懒石3D阅读器</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font: 13px/1.5 "Microsoft YaHei", sans-serif;
+    background: #14161a; color: #d7dae0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px; background: #1d2026;
+    border-bottom: 1px solid #2b2f36; flex: none;
+  }
+  header h1 { font-size: 15px; color: #f0b429; white-space: nowrap; }
+  header input, header select {
+    background: #14161a; color: #d7dae0;
+    border: 1px solid #3a3f47; border-radius: 4px;
+    padding: 5px 8px; outline: none;
+  }
+  header input { width: 240px; }
+  header button {
+    background: #f0b429; color: #14161a; border: 0;
+    border-radius: 4px; padding: 5px 14px; cursor: pointer;
+  }
+  #status { margin-left: auto; color: #7d8590; font-size: 12px; }
+
+  main { flex: 1; display: flex; min-height: 0; }
+
+  /* 左侧列表 */
+  #side {
+    width: 340px; flex: none; overflow-y: auto;
+    border-right: 1px solid #2b2f36; background: #181b20;
+  }
+  .card {
+    display: flex; gap: 8px; padding: 8px;
+    border-bottom: 1px solid #23262c; cursor: pointer;
+  }
+  .card:hover { background: #20242b; }
+  .card.active { background: #28303c; border-left: 3px solid #f0b429; }
+  .card img {
+    width: 84px; height: 63px; object-fit: cover;
+    border-radius: 3px; background: #0d0f12; flex: none;
+  }
+  .card .t { flex: 1; min-width: 0; }
+  .card .name {
+    font-size: 13px; color: #e8eaed;
+    display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card .meta { margin-top: 4px; font-size: 11px; color: #8b929b; }
+  .card .meta .gold { color: #f0b429; font-weight: bold; }
+  .card .meta .free { color: #4caf7d; font-weight: bold; }
+  #more {
+    display: block; width: 100%; padding: 10px;
+    background: none; border: 0; color: #f0b429;
+    cursor: pointer; font-size: 13px;
+  }
+  #more:hover { background: #20242b; }
+
+  /* 右侧视图 */
+  #view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #vtitle {
+    padding: 8px 12px; background: #1d2026;
+    border-bottom: 1px solid #2b2f36; flex: none;
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  }
+  #vtitle .name { font-size: 14px; color: #e8eaed; font-weight: bold; }
+  #vtitle .info { font-size: 12px; color: #8b929b; }
+  #vtitle a { color: #5b9bd5; font-size: 12px; text-decoration: none; }
+  #tabs { display: flex; gap: 2px; padding: 0 8px; background: #1d2026;
+          border-bottom: 1px solid #2b2f36; flex: none; }
+  #tabs button {
+    background: none; border: 0; color: #9aa1ab;
+    padding: 7px 16px; cursor: pointer; font-size: 13px;
+    border-bottom: 2px solid transparent;
+  }
+  #tabs button.on { color: #f0b429; border-bottom-color: #f0b429; }
+  #tabs button:disabled { color: #4a4f57; cursor: default; }
+  #stage { flex: 1; position: relative; min-height: 0; background: #0d0f12; }
+  #stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #imgs {
+    width: 100%; height: 100%; overflow: auto; display: none;
+    text-align: center; padding: 12px;
+  }
+  #imgs img {
+    max-width: 92%; display: block; margin: 0 auto 12px;
+    background: #fff; transform-origin: top center;
+  }
+  #files { width: 100%; height: 100%; overflow: auto; display: none; padding: 12px; }
+  #files table { border-collapse: collapse; width: 100%; }
+  #files td { border-bottom: 1px solid #23262c; padding: 5px 8px; font-size: 12px; }
+  #hint {
+    position: absolute; right: 10px; bottom: 10px; z-index: 5;
+    background: rgba(0,0,0,.6); color: #cfd3d9;
+    padding: 4px 10px; border-radius: 4px; font-size: 12px;
+    pointer-events: none;
+  }
+  #empty {
+    position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center;
+    color: #5a606a; font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>懒石3D阅读器</h1>
+  <select id="cat">
+    <option value="">全部分类</option>
+    <option value="mechanical_equipment" selected>机械设备</option>
+    <option value="equipment_components">设备部件</option>
+    <option value="transportation">交通运输</option>
+    <option value="construction_facilities">建筑设施</option>
+    <option value="living_and_office">生活办公</option>
+    <option value="power_meter">电力仪表</option>
+    <option value="digital_appliances">数码电器</option>
+    <option value="military_equipment">军用器械</option>
+    <option value="sports_entertainment">体育娱乐</option>
+    <option value="creative_design">创意设计</option>
+  </select>
+  <input id="q" placeholder="关键词搜索，回车确认">
+  <button id="go">搜索</button>
+  <span id="status"></span>
+</header>
+<main>
+  <div id="side"><div id="list"></div><button id="more">加载更多</button></div>
+  <div id="view">
+    <div id="vtitle"><span class="name">—</span></div>
+    <div id="tabs">
+      <button data-t="3d" class="on">3D视图</button>
+      <button data-t="img">平面图</button>
+      <button data-t="file">文件列表</button>
+    </div>
+    <div id="stage">
+      <div id="empty">← 从左侧挑一个图纸</div>
+      <iframe id="fr" style="display:none"></iframe>
+      <div id="imgs"></div>
+      <div id="files"></div>
+      <div id="hint" style="display:none">左键旋转 · 滚轮/右键拖拽缩放 · 中键平移</div>
+    </div>
+  </div>
+</main>
+<script>
+var page = 1, curId = null, detail = null, zoom = 1;
+var $ = function (s) { return document.querySelector(s); };
+
+function setStatus(t) { $('#status').textContent = t || ''; }
+
+function loadList(append) {
+  var cat = $('#cat').value, q = $('#q').value.trim();
+  setStatus('加载列表…');
+  fetch('/api/list?cat=' + encodeURIComponent(cat) +
+        '&search=' + encodeURIComponent(q) + '&page=' + page)
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.error) return setStatus('出错: ' + d.error);
+      if (!append) $('#list').innerHTML = '';
+      d.items.forEach(function (it) {
+        var c = document.createElement('div');
+        c.className = 'card'; c.dataset.id = it.id;
+        c.innerHTML =
+          '<img loading="lazy" src="' + it.thumb + '">' +
+          '<div class="t"><div class="name"></div>' +
+          '<div class="meta">' +
+          (it.gold ? '<span class="gold">' + it.gold + '币</span> '
+                   : '<span class="free">免费</span> ') +
+          esc(it.soft) + '<br>' + esc(it.date) + '</div></div>';
+        c.querySelector('.name').textContent = it.title;
+        c.onclick = function () { openProject(it.id, c); };
+        $('#list').appendChild(c);
+      });
+      setStatus('第 ' + page + ' 页 · ' + d.items.length + ' 条');
+      $('#more').style.display = d.items.length ? 'block' : 'none';
+    })
+    .catch(function (e) { setStatus('请求失败: ' + e); });
+}
+
+function esc(s) {
+  var d = document.createElement('div');
+  d.textContent = s || ''; return d.innerHTML;
+}
+
+function openProject(id, card) {
+  curId = id;
+  document.querySelectorAll('.card.active')
+    .forEach(function (c) { c.classList.remove('active'); });
+  if (card) card.classList.add('active');
+  setStatus('加载详情 ' + id + ' …');
+  fetch('/api/detail?id=' + id)
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.error) return setStatus('出错: ' + d.error);
+      detail = d;
+      $('#vtitle').innerHTML =
+        '<span class="name"></span>' +
+        '<span class="info">' +
+        (d.gold ? d.gold + ' 金币 · ' : '免费 · ') +
+        esc(d.soft) + ' · ' + esc(d.upload) + ' · ' + esc(d.author) +
+        '</span>' +
+        '<a href="https://www.lazystones.com/project/' + id +
+        '" target="_blank">原页 ↗</a>';
+      $('#vtitle .name').textContent = d.title;
+      buildImages(d.images); buildFiles(d.files);
+      if (d.view3d) {
+        var p = new URL(d.view3d).pathname;
+        $('#fr').src = '/view3d' + p;
+        showTab('3d');
+      } else {
+        showTab('img');
+        setStatus('该项目没有 3D 预览，只有平面图');
+        return;
+      }
+      setStatus('已加载 ' + id);
+    })
+    .catch(function (e) { setStatus('请求失败: ' + e); });
+}
+
+function showTab(t) {
+  document.querySelectorAll('#tabs button')
+    .forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); });
+  $('#empty').style.display = 'none';
+  $('#fr').style.display = t === '3d' && detail && detail.view3d ? 'block' : 'none';
+  $('#imgs').style.display = t === 'img' ? 'block' : 'none';
+  $('#files').style.display = t === 'file' ? 'block' : 'none';
+  $('#hint').style.display = t === '3d' && detail && detail.view3d ? 'block' : 'none';
+}
+
+document.querySelectorAll('#tabs button').forEach(function (b) {
+  b.onclick = function () {
+    if (b.dataset.t === '3d' && !(detail && detail.view3d)) {
+      setStatus('该项目没有 3D 预览'); return;
+    }
+    showTab(b.dataset.t);
+  };
+});
+
+function buildImages(imgs) {
+  zoom = 1;
+  $('#imgs').innerHTML = imgs.map(function (u) {
+    return '<img src="' + u + '">';
+  }).join('') || '<p style="color:#666">无平面图</p>';
+}
+
+function buildFiles(files) {
+  $('#files').innerHTML = '<table>' + files.map(function (f, i) {
+    return '<tr><td>' + (i + 1) + '</td><td>' + esc(f.name) +
+           '</td><td>' + esc(f.size) + '</td></tr>';
+  }).join('') + '</table>';
+}
+
+/* 平面图也支持右键拖拽缩放 */
+(function () {
+  var down = false, lastY = 0;
+  var st = $('#stage');
+  st.addEventListener('contextmenu', function (e) {
+    if ($('#imgs').style.display === 'block') e.preventDefault();
+  });
+  st.addEventListener('pointerdown', function (e) {
+    if (e.button === 2 && $('#imgs').style.display === 'block') {
+      down = true; lastY = e.clientY; e.preventDefault();
+    }
+  });
+  addEventListener('pointermove', function (e) {
+    if (!down) return;
+    zoom *= Math.pow(1.002, lastY - e.clientY);
+    zoom = Math.min(8, Math.max(0.1, zoom));
+    lastY = e.clientY;
+    document.querySelectorAll('#imgs img').forEach(function (im) {
+      im.style.transform = 'scale(' + zoom + ')';
+    });
+  });
+  addEventListener('pointerup', function (e) {
+    if (e.button === 2) down = false;
+  });
+})();
+
+$('#more').onclick = function () { page++; loadList(true); };
+$('#go').onclick = function () { page = 1; loadList(false); };
+$('#q').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { page = 1; loadList(false); }
+});
+$('#cat').onchange = function () { page = 1; loadList(false); };
+
+loadList(false);
+</script>
+</body>
+</html>
