@@ -3,7 +3,7 @@
 """
 懒石网 3D 阅读器
 启动:  python serve.py [端口]        默认 8897
-打开:  http://127.0.0.1:8897/
+打开:  http://127.0.0.1:8897/  （绑定 0.0.0.0，组网/局域网同端口可达）
 
 接口:
   /api/list?cat=&search=&page=   懒石图纸列表(分类/搜索/翻页)
@@ -269,5 +269,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("懒石3D阅读器  http://127.0.0.1:%d/" % PORT)
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    print("懒石3D阅读器  http://127.0.0.1:%d/  (组网/局域网同端口可达)" % PORT)
+    ThreadingHTTPServer(("", PORT), H).serve_forever()
