@@ -127,3 +127,7 @@ ptools/tts/mari_ref/
 .venv-rvc/
 ptools/tts/rvc_models/
 ptools/tts/covers/
+
+# dufs 网页文件浏览器：exe + junction 根目录是运行时产物（2026-11-22）
+bin/
+
