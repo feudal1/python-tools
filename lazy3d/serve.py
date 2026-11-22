@@ -117,10 +117,13 @@ def parse_detail(html):
 
 INJECT = r"""
 <script>
-/* lazy3d inject: 右键拖拽 = 缩放 (eDrawings 绑定的是旧 mousewheel 事件) */
+/* lazy3d inject: 右键拖拽 = 缩放。
+   eDrawings 右键本身绑了平移，且 Chrome 对同一次拖拽会同时发
+   pointer* 和兼容性 mouse* 两套事件流——必须全部拦掉，原生动作才不会跑。 */
 (function () {
   if (window.__lazy3dZoom) return; window.__lazy3dZoom = 1;
-  var STEP = 8;          // 每拖动 8px 触发一格滚轮缩放
+  var STEP = 8;                    // 每拖动 8px 触发一格滚轮缩放
+  var usePointer = !!window.PointerEvent;
   var down = false, lastY = 0, acc = 0;
   function cv() {
     return document.querySelector('canvas.webviewer-canvas')
@@ -136,22 +139,44 @@ INJECT = r"""
     try { Object.defineProperty(ev, 'wheelDeltaY', { value: dir * 120 }); } catch (_) {}
     t.dispatchEvent(ev);
   }
-  addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
-  addEventListener('pointerdown', function (e) {
-    if (e.button !== 2) return;
-    down = true; lastY = e.clientY; acc = 0;
-    e.preventDefault(); e.stopPropagation();
-  }, true);
-  addEventListener('pointermove', function (e) {
-    if (!down) return;
-    acc += e.clientY - lastY; lastY = e.clientY;
-    while (acc >= STEP)  { zoom(-1, e.clientX, e.clientY); acc -= STEP; }
-    while (acc <= -STEP) { zoom( 1, e.clientX, e.clientY); acc += STEP; }
-    e.preventDefault(); e.stopPropagation();
-  }, true);
-  addEventListener('pointerup', function (e) {
-    if (e.button === 2) { down = false; e.stopPropagation(); }
-  }, true);
+  function kill(e) { e.preventDefault(); e.stopPropagation(); }
+
+  // 原生右键菜单 + 右键平移，统统在捕获阶段掐死
+  addEventListener('contextmenu', function (e) { kill(e); }, true);
+
+  ['pointerdown', 'mousedown'].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (e.button !== 2) return;
+      down = true; lastY = e.clientY; acc = 0;
+      kill(e);
+    }, true);
+  });
+
+  ['pointermove', 'mousemove'].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (!down) return;
+      if ((e.buttons & 2) === 0) { down = false; return; }  // 键已在窗外松开
+      kill(e);
+      // pointer+mouse 会各发一次，只在当前使用的事件族上累积位移
+      if ((type === 'pointermove') !== usePointer) return;
+      acc += e.clientY - lastY; lastY = e.clientY;
+      while (acc >= STEP)  { zoom(-1, e.clientX, e.clientY); acc -= STEP; }
+      while (acc <= -STEP) { zoom( 1, e.clientX, e.clientY); acc += STEP; }
+    }, true);
+  });
+
+  ['pointerup', 'mouseup'].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (e.button === 2) { down = false; kill(e); }
+    }, true);
+  });
+
+  ['auxclick', 'click', 'dblclick', 'dragstart'].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (e.button === 2 || type === 'dragstart') kill(e);
+    }, true);
+  });
+
   addEventListener('blur', function () { down = false; });
 
   var tip = document.createElement('div');
