@@ -99,11 +99,14 @@ def step_convert(voc: Path, outdir: Path, model: str,
 
 
 def step_fx(voc_mari: Path) -> Path:
-    """换声干声上效果（AICoverGen 同款链）：高通 90Hz → 压缩 4:1 → 轻混响。
-    混响让它坐进伴奏里，纯干声贴上去会很假。"""
+    """换声干声上效果：afftdn 降噪 → 高通 90Hz → 压缩 4:1 → 轻混响。
+    RVC 输出自带嘶嘶底噪，先降噪；混响让它坐进伴奏里。"""
     out = voc_mari.with_name(voc_mari.stem + "_fx.wav")
     if out.exists():
         return out
+    dn = voc_mari.with_name(voc_mari.stem + "_dn.wav")
+    if not dn.exists():
+        run([FFMPEG, "-y", "-i", str(voc_mari), "-af", "afftdn=nf=-25", str(dn)])
     code = r'''
 import sys
 import numpy as np
@@ -123,7 +126,7 @@ out = board(y.T, sr).T
 sf.write(dst, out, sr)
 print("fx ->", dst)
 '''
-    run([PY_MAIN, "-c", code, str(voc_mari), str(out)])
+    run([PY_MAIN, "-c", code, str(dn), str(out)])
     return out
 
 

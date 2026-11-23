@@ -73,3 +73,17 @@ cd E:\code\python-tools
 - 混音：换声主唱 -16 / 和声 -19 / 伴奏 -19 LUFS 各自 loudnorm 再 amix；
   双输入直接喂 loudnorm 会在 EOF 触发 ffmpeg `best_input` assert，必须分步。
 - 网络：HF 走 hf-mirror.com；PyPI 走 tuna；github raw / download.pytorch.org 不通。
+
+## B 站投稿约定
+
+- **翻唱统一投合集分 P**，不单开稿件：`BV1YnyGzpE9L`（aid `117657659509404`，tid 31 音乐-翻唱）
+- 追加分 P：`py -3.10 E:\tools\biliup\bili_upload.py cookies.txt --set cover --append 117657659509404 <mp4>`，**P 标题=文件名**，按「伊落玛丽 - 曲名 [版本注].mp4」命名
+- 新 preset 在 `bili_upload.py` PRESETS 加（曲名定制标题/标签用）；追加时稿件标题仍用 `cover` preset
+- **等 mp4 渲染完再传**——传了渲染中的文件 B 站收残档转码失败（BV13fyJz6EQJ 死稿教训），上传前 `-i` 验 Duration
+- 删稿件无可用 API，网页创作中心手动删
+
+## 女调版做法（BTS 验证）
+
+- 干声/和声/伴奏**先整体 +N 半音**（`asetrate*2^(N/12),aresample,atempo=1/r`），RVC `-pi 0` 不变音转换——音色纯、不哑
+- **别分段拼**！分段转调拼接出过时间轴错位（人声早 ~5.5s）和跑调（段内 +9 对伴奏 +3 小三度离调）。整曲一遍过最稳
+- 验对齐：转换后人声 `first_energy` 应等于源干声起点（±0.1s）；成品 onset-strength vs src 全局 lag 应为 0
