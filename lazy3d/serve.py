@@ -12,6 +12,7 @@
                                  HTML 注入「右键拖拽缩放」脚本, 其余资源透传
 纯标准库, 无第三方依赖。
 """
+import gzip
 import json
 import re
 import sys
@@ -26,7 +27,9 @@ WWW = "https://www.lazystones.com"
 STATIC_HOST = "https://html.lazystones.com"
 UA = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+    # CDN 缓存的 gzip 变体可能无视此声明照样回 gzip，下面按 Content-Encoding/魔数兜底解压
+    "Accept-Encoding": "identity",
 }
 ROOT = Path(__file__).resolve().parent
 _cache = {}          # url -> (ts, (ctype, body))
@@ -41,6 +44,11 @@ def http_get(url, timeout=30):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         body = r.read()
         ctype = r.headers.get("Content-Type", "application/octet-stream").split(";")[0]
+        enc = (r.headers.get("Content-Encoding") or "").lower()
+    # html.lazystones.com 的 eDrawings 查看器（几十 MB html）CDN 常回 gzip 字节：
+    # 不解压当文本透传会在 iframe 里打出一屏乱码
+    if "gzip" in enc or body[:2] == b"\x1f\x8b":
+        body = gzip.decompress(body)
     _cache[url] = (time.time(), (ctype, body))
     if len(_cache) > 200:
         _cache.pop(next(iter(_cache)))
