@@ -28,6 +28,7 @@ $targetVolume = 0.06      # 6/100
 $initialDelayMs = 1000    # 连接后等多久才设（守护期内被推高也会压回）
 $guardSeconds = 25        # 守护窗口时长
 $pollMs = 1500            # 平时轮询端点状态的间隔
+$popupPath = Join-Path $PSScriptRoot 'popup.ps1'   # 连接提示窗，音量到目标值自关
 # --------------------------
 
 $logDir = Join-Path $env:LOCALAPPDATA 'bt_volume_fix'
@@ -109,10 +110,21 @@ function Resolve-Endpoints {
     $guids.Keys
 }
 
+# 连接提示窗：弹窗自己轮询音量，到目标值/超时自关，无需回收
+function Show-Popup([string]$endpointId) {
+    if (-not (Test-Path $popupPath)) { return }
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
+        '-File', ('"{0}"' -f $popupPath),
+        '-EndpointId', ('"{0}"' -f $endpointId)
+    )
+}
+
 # 连接后的守护流程：先等耳机把 50 推上来，再设回 6，守护期内被推高就压回
 function Invoke-Enforce([string]$guid) {
     $id = '{0.0.0.00000000}.' + $guid
     Write-Log ('connected, enforce in {0}ms' -f $initialDelayMs)
+    Show-Popup $id
     Start-Sleep -Milliseconds $initialDelayMs
     $deadline = (Get-Date).AddSeconds($guardSeconds)
     while ((Get-Date) -lt $deadline) {
