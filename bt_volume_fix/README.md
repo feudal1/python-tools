@@ -32,9 +32,10 @@ Unregister-ScheduledTask -TaskName 'BT-Earphone-Volume-Fix' -Confirm:$false
 
 编辑 `bt_volume_fix.ps1` 顶部配置：
 
-- `$endpointNamePatterns`：耳机端点友好名片段（正则），如 `'EM037'`、`'S25e-30'`；
-  友好名在 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{GUID}\Properties`
-  的 `{a45c254e-df1c-4efd-8020-67d146a850e0},2` 值里，即系统声音设置里显示的设备名
+- `$endpointNamePatterns`：耳机名片段（正则），如 `'EM037'`；同时匹配端点友好名
+  `…\Properties` 的 `{a45c254e-df1c-4efd-8020-67d146a850e0},2` 和设备描述
+  `{b3f8fa53-0004-438e-9003-51a46e139bfc},6` —— Win11 中文版 BT 端点友好名统一是“耳机”，
+  真实设备名（EM037 等）在 ,6 里
 - `$endpointGuids`：备用，直接写死端点 GUID（一般用不到，重新配对 GUID 会变）
 - `$targetVolume`：目标音量（6/100 = `0.06`）
 

@@ -102,9 +102,12 @@ function Resolve-Endpoints {
     foreach ($g in $endpointGuids) { $guids[$g] = $true }
     Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' -ErrorAction SilentlyContinue | ForEach-Object {
         $p = Get-ItemProperty (Join-Path $_.PSPath 'Properties') -ErrorAction SilentlyContinue
+        # 端点友好名 ,2 + 设备描述 ,6 都匹配：Win11 中文版 BT 端点友好名统一是“耳机”，
+        # 真正的设备名（如 EM037）在 DeviceDesc ,6 里
         $name = $p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'
+        $desc = $p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
         foreach ($pat in $endpointNamePatterns) {
-            if ($name -match $pat) { $guids[$_.PSChildName] = $true; break }
+            if ($name -match $pat -or $desc -match $pat) { $guids[$_.PSChildName] = $true; break }
         }
     }
     $guids.Keys
