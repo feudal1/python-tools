@@ -487,13 +487,14 @@ class H(BaseHTTPRequestHandler):
         cat = q.get("cat", [""])[0]
         search = q.get("search", [""])[0]
         page = q.get("page", ["1"])[0]
-        url = WWW + "/project?x=1"
+        params = []
         if cat:
-            url += "&category_type=" + urllib.parse.quote(cat)
+            params.append("category_type=" + urllib.parse.quote(cat))
         if search:
-            url += "&search=" + urllib.parse.quote(search)
+            params.append("search=" + urllib.parse.quote(search))
         if page and page != "1":
-            url += "&page=" + urllib.parse.quote(page)
+            params.append("page=" + urllib.parse.quote(page))
+        url = WWW + "/project" + (("?" + "&".join(params)) if params else "")
         _, body = http_get(url)
         self._json({"items": parse_list(body.decode("utf-8", "replace")),
                     "page": int(page)})
