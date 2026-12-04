@@ -93,3 +93,9 @@ cd E:\code\python-tools
 - **说唱/念白主导的歌**（如《爱到飞起来》）：人声可大幅拉高（+9~+12 女声感强、不哑、无旋律不跑调），伴奏建议留原调避免移调失真
 - **旋律歌**：**+3 是甜点**；+5 副歌顶音就有哑/夹的风险，+7 必哑（精卫实测）。原唱顶音高的（悬溺假声钩子）连 +5 都不稳
 - 结论：旋律歌维持 +3 即当前最优，别硬拉
+
+## 最佳音域版（改旋律实验，2026-12-04）
+
+- `ptools/tts/fit_pitch_range.py`：RMVPE 逐 10ms 测干声音高，动态规划选择 **整八度**上下搬移，把主旋律压进目标带（当前默认 240~500Hz），再用 rubberband 分别渲染 ±1 八度整曲版本并按时间轴交叉淡入混回；不用 ffmpeg `asendcmd` 动态改 rubberband pitch（实测会漂长出 ~2.3s）
+- 用法：`.venv-rvc\Scripts\python.exe ptools/tts/fit_pitch_range.py lead_f2.wav lead_best.wav`，然后照常 `ai_cover.py convert lead_best.wav --pitch 0`、fx、用 +2 的和声/伴奏 mix
+- 八度搬移不改 pitch class，和伴奏/和声不打架，但会改变旋律高低走向；`--switch-penalty` 越大越少跳八度、越多音留在界外。忘不掉的你用 penalty 2：换声后 p10/p50/p90≈253/337/468Hz，>500Hz 只剩零散短帧，有声保留率和普通 +2 基本持平
