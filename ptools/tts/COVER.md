@@ -99,3 +99,4 @@ cd E:\code\python-tools
 - `ptools/tts/fit_pitch_range.py`：RMVPE 逐 10ms 测干声音高，动态规划选择 **整八度**上下搬移，把主旋律压进目标带（当前默认 240~500Hz），再用 rubberband 分别渲染 ±1 八度整曲版本并按时间轴交叉淡入混回；不用 ffmpeg `asendcmd` 动态改 rubberband pitch（实测会漂长出 ~2.3s）
 - 用法：`.venv-rvc\Scripts\python.exe ptools/tts/fit_pitch_range.py lead_f2.wav lead_best.wav`，然后照常 `ai_cover.py convert lead_best.wav --pitch 0`、fx、用 +2 的和声/伴奏 mix
 - 八度搬移不改 pitch class，和伴奏/和声不打架，但会改变旋律高低走向；`--switch-penalty` 越大越少跳八度、越多音留在界外。忘不掉的你用 penalty 2：换声后 p10/p50/p90≈253/337/468Hz，>500Hz 只剩零散短帧，有声保留率和普通 +2 基本持平
+- **教训：逐音/短片段自动搬八度会把词唱得听不清**（用户试听否定）。要改就整段改：`ptools/tts/section_pitch_shift.py <src> <dst> start:end:semitones,...` 用 rubberband 渲染整曲各固定移调版本，再按段交叉拼接，时长保持样本级一致。忘不掉的你折中方案：低主歌整段 +12（只人声，八度不撞伴奏）、两段高副歌整段 -3（人声/和声/伴奏一起移，保和声），其余不动；换声后 p10/p50/p90≈257/349/444Hz
