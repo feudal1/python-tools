@@ -63,12 +63,14 @@ class Settings:
     qq_reply_timeout: float
     qq_chunk_size: int
     allow_edit: bool
+    buddy_url: str
+    buddy_timeout: float
 
     @classmethod
     def from_env(cls) -> "Settings":
         harnesses = tuple(
             x.strip().lower()
-            for x in _env("QQBOT_HARNESSES", "glm,codex,cursor").split(",")
+            for x in _env("QQBOT_HARNESSES", "buddy").split(",")
             if x.strip()
         )
         glm_mode = _env("QQBOT_GLM_MODE", "plan").lower()
@@ -107,12 +109,20 @@ class Settings:
             qq_reply_timeout=max(30.0, _env_float("QQBOT_REPLY_TIMEOUT", 300.0)),
             qq_chunk_size=min(1800, max(200, _env_int("QQBOT_CHUNK_SIZE", 1500))),
             allow_edit=_env_bool("QQBOT_ALLOW_EDIT", False),
+            buddy_url=_env("QQBOT_BUDDY_URL", "http://127.0.0.1:8797/api/chat"),
+            buddy_timeout=max(10.0, _env_float("QQBOT_BUDDY_TIMEOUT", 120.0)),
         )
 
 
 def load_local_env() -> None:
     """Load local env files without overwriting a process-level secret."""
-    candidates = [MY_PYTHON_ROOT / ".env", MY_PYTHON_ROOT / "game_buddy" / ".env"]
+    python_tools = Path(__file__).resolve().parents[1]
+    candidates = [
+        python_tools / ".env",
+        python_tools / "game_buddy" / ".env",
+        MY_PYTHON_ROOT / ".env",
+        MY_PYTHON_ROOT / "game_buddy" / ".env",
+    ]
     for env_file in candidates:
         if not env_file.is_file():
             continue

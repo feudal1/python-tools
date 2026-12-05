@@ -16,6 +16,7 @@ def doctor(settings: Settings) -> int:
     print(f"  QQ AppID: {'已配置' if settings.qq_appid else '未配置'}")
     print(f"  QQ Secret: {'已配置' if settings.qq_secret else '未配置'}")
     print(f"  后端: {', '.join(settings.harnesses) or '未配置'}")
+    print(f"  AI陪玩接口: {settings.buddy_url}")
     print(f"  GLM/ZCode: {'可用' if settings.glm_cli.is_file() else '找不到 CLI'}")
     print(f"  Codex: {settings.codex_cli}")
     print(f"  截图目录: {settings.screenshot_dir}")

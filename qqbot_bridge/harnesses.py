@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import shutil
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -117,8 +120,35 @@ async def run_cursor(settings: Settings, user_text: str, screenshot: Path) -> Ha
     return HarnessResult("cursor", result.ok, result.text)
 
 
+async def run_buddy(settings: Settings, user_text: str, screenshot: Path) -> HarnessResult:
+    """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图。"""
+    payload: dict = {"text": user_text, "source": "qq"}
+    try:
+        payload["images"] = [base64.b64encode(screenshot.read_bytes()).decode("ascii")]
+    except Exception:
+        pass
+
+    def _post() -> dict:
+        req = urllib.request.Request(
+            settings.buddy_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=settings.buddy_timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        result = await asyncio.to_thread(_post)
+    except Exception as exc:
+        return HarnessResult("buddy", False, f"连不上陪玩接口（陪玩可能没在跑）：{exc}")
+    if not result.get("ok"):
+        return HarnessResult("buddy", False, str(result.get("error") or "陪玩回复为空"))
+    return HarnessResult("buddy", True, str(result.get("reply") or "（空回复）"))
+
+
 async def dispatch(settings: Settings, user_text: str, screenshot: Path) -> list[HarnessResult]:
     runners = {
+        "buddy": run_buddy,
         "glm": run_glm,
         "codex": run_codex,
         "cursor": run_cursor,
@@ -135,7 +165,7 @@ async def dispatch(settings: Settings, user_text: str, screenshot: Path) -> list
 def format_reply(results: list[HarnessResult], *, max_chars: int = 6000) -> str:
     chunks: list[str] = []
     for result in results:
-        title = "GLM/ZCode" if result.name == "glm" else result.name.upper()
+        title = {"glm": "GLM/ZCode", "buddy": "AI陪玩"}.get(result.name, result.name.upper())
         state = "完成" if result.ok else "失败"
         chunks.append(f"【{title}｜{state}】\n{result.text}")
     text = "\n\n".join(chunks)

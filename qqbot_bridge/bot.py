@@ -63,6 +63,8 @@ def run(settings: Settings) -> None:
             if settings.qq_allowed_openid and author != settings.qq_allowed_openid:
                 LOG.warning("忽略未授权 C2C 用户（openid 已隐藏）")
                 return
+            if not settings.qq_allowed_openid:
+                LOG.info("收到消息，openid=%s（可写入 QQBOT_ALLOWED_OPENID 做白名单）", author)
             user_text = (getattr(message, "content", "") or "").strip()
             if not user_text:
                 return
