@@ -82,6 +82,33 @@ def shift_stem(src: Path, dst: Path, semitones: int) -> Path:
     return dst
 
 
+def vocal_fx(src: Path, dst: Path) -> Path:
+    """模拟 AU 人声链：高通 90Hz + 压缩 + 较湿大房间混响（“完全混响”）。"""
+    code = r'''
+import sys
+import numpy as np
+import soundfile as sf
+from pedalboard import Pedalboard, HighpassFilter, Compressor, Reverb
+src, dst = sys.argv[1], sys.argv[2]
+y, sr = sf.read(src)
+if y.ndim == 1:
+    y = y[:, None]
+board = Pedalboard([
+    HighpassFilter(cutoff_frequency_hz=90),
+    Compressor(threshold_db=-15, ratio=4),
+    Reverb(room_size=0.78, wet_level=0.32, dry_level=0.8, damping=0.5),
+])
+out = board(y.T, sr).T
+sf.write(dst, out, sr)
+print("fx ->", dst)
+'''
+    res = subprocess.run([sys.executable, "-c", code, str(src), str(dst)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if res.returncode != 0 or not dst.exists():
+        raise SystemExit(f"人声效果链失败：{res.stderr.decode('utf-8', 'replace')[-400:]}")
+    return dst
+
+
 def main():
     ap = argparse.ArgumentParser(description="DDSP-SVC 一条龙翻唱（RoFormer 分离版）")
     ap.add_argument("src", help="带伴奏原曲（wav/mp3/flac/m4a）")
@@ -98,6 +125,10 @@ def main():
     ap.add_argument("--pe", default="rmvpe")
     ap.add_argument("--method", default="auto")
     ap.add_argument("--infer-step", default="50")
+    ap.add_argument("--t-start", type=float, default=0.0, help="RectifiedFlow 起始时间（教程用 0.7）")
+    ap.add_argument("--tag", default="", help="输出文件名后缀，如 _k12")
+    ap.add_argument("--convert-harmony", action="store_true", help="和声也过一遍 DDSP（教程做法）")
+    ap.add_argument("--full-reverb", action="store_true", help="人声挂高通+压缩+较大混响（模拟 AU 完全混响）")
     ap.add_argument("--no-reverb", action="store_true")
     ap.add_argument("--skip-separate", action="store_true")
     ap.add_argument("--lead", default=None, help="主唱干声 wav（默认 lead_dry.wav）")
@@ -163,15 +194,29 @@ def main():
         if back_path.exists():
             back_path = shift_stem(back_path, outdir / f"_t{a.transpose}_backing.wav", a.transpose)
 
+    suffix = a.tag or suffix
     log("开始 DDSP 换声（主唱）")
     vconv, msg, _ = W.run_inference(str(lead_path), model_rel, infer_key, 0, 0, a.pe,
-                                    a.method, a.infer_step, 0.0, -60, 50, 1100)
+                                    a.method, a.infer_step, a.t_start, -60, 50, 1100)
     if not vconv:
         raise SystemExit(f"DDSP 推理失败：{msg}")
     ddsp_wav = outdir / f"lead_ddsp_{a.model}{suffix}.wav"
     shutil.copy2(vconv, ddsp_wav)
     shutil.copy2(vconv, task_dir / "04_翻唱主唱干声.wav")
     log(f"DDSP 换声完成 -> {ddsp_wav.name}")
+
+    if a.convert_harmony and a.harmony == "keep" and back_path.exists():
+        log("开始 DDSP 换声（和声）")
+        hconv, hmsg, _ = W.run_inference(str(back_path), model_rel, infer_key, 0, 0, a.pe,
+                                         a.method, a.infer_step, a.t_start, -60, 50, 1100)
+        if hconv:
+            new_back = outdir / f"backing_ddsp_{a.model}{suffix}.wav"
+            shutil.copy2(hconv, new_back)
+            shutil.copy2(hconv, task_dir / "04_翻唱和声干声.wav")
+            back_path = new_back
+            log("和声换声完成")
+        else:
+            log(f"和声换声失败，保留原和声：{hmsg}")
 
     final_inst = inst_path
     if a.harmony == "keep" and back_path.exists():
@@ -184,9 +229,15 @@ def main():
             log(f"和声合入失败，用纯伴奏：{mmsg}")
     shutil.copy2(final_inst, task_dir / "03_伴奏含和声.wav")
 
+    mix_vocal = ddsp_wav
+    if a.full_reverb:
+        log("人声挂完全混响效果链（高通+压缩+Reverb）")
+        mix_vocal = vocal_fx(ddsp_wav, outdir / f"lead_ddsp_{a.model}{suffix}_fx.wav")
+
     log("开始混音")
-    mix, mmsg = W.run_mix_audio(str(ddsp_wav), str(final_inst), a.vocal_db, a.inst_db,
-                                True, not a.no_reverb, True, "wav")
+    mix, mmsg = W.run_mix_audio(str(mix_vocal), str(final_inst), a.vocal_db, a.inst_db,
+                                True, (not a.no_reverb) and (not a.full_reverb),
+                                not a.full_reverb, "wav")
     if not mix:
         raise SystemExit(f"混音失败：{mmsg}")
     out_wav = outdir / f"{name}{suffix}_ddsp_{a.model}.wav"
