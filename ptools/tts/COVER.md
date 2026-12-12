@@ -74,13 +74,55 @@ cd E:\code\python-tools
   双输入直接喂 loudnorm 会在 EOF 触发 ffmpeg `best_input` assert，必须分步。
 - 网络：HF 走 hf-mirror.com；PyPI 走 tuna；github raw / download.pytorch.org 不通。
 
+## 成片硬性要求（2026-12-12）
+
+- **翻唱成片必须有歌词**：歌词烧录进画面（ASS + ffmpeg `subtitles`），不能只放壁纸/封面。
+- 排版：歌词底部居中（白字 + 黑描边），标题/角色名放左上角，避免前 7 秒和第一句歌词打架。
+- 滤镜链：`scale/crop → zoompan 缓慢推近 → drawtext 标题 → subtitles=xx.ass → fade → yuv420p`；音频 `aformat + afade`。
+- 时间轴：优先用网易云 LRC；整曲加前奏/移调的版本按人声起点校准 offset。本次《11》+0.85s，《不值得 DJ》+0.05s。
+- 成片命名 `<角色> - <曲名>【AI翻唱】_歌词版.mp4`；渲染完抽 3~4 帧检查歌词、标题、末尾淡出再投。
+
 ## B 站投稿约定
 
-- **翻唱统一投合集分 P**，不单开稿件：`BV1YnyGzpE9L`（aid `117657659509404`，tid 31 音乐-翻唱）
-- 追加分 P：`py -3.10 E:\tools\biliup\bili_upload.py cookies.txt --set cover --append 117657659509404 <mp4>`，**P 标题=文件名**，按「伊落玛丽 - 曲名 [版本注].mp4」命名
-- 新 preset 在 `bili_upload.py` PRESETS 加（曲名定制标题/标签用）；追加时稿件标题仍用 `cover` preset
-- **等 mp4 渲染完再传**——传了渲染中的文件 B 站收残档转码失败（BV13fyJz6EQJ 死稿教训），上传前 `-i` 验 Duration
-- 删稿件无可用 API，网页创作中心手动删
+- **翻唱统一投合集**。两种做法都验证过：
+  - 单稿件多 P：`BV1YnyGzpE9L`（aid `117657659509404`，tid 31 音乐-翻唱），伊落玛丽旧例；追加分 P 用 `bili_upload.py --append`。
+  - 两条独立稿件 + 一个合集：2026-12-12 高松灯《11》《不值得 DJ》新例；合集 season_id `9785844`。
+- 追加分 P：`py -3.10 E:\tools\biliup\bili_upload.py cookies.txt --set cover --append <aid> <mp4>`，**P 标题=文件名**，按「角色 - 曲名 [版本注].mp4」命名。
+- 新 preset 在 `bili_upload.py` PRESETS 加（曲名定制标题/标签用）；追加时稿件标题仍用 `cover` preset。
+- **等 mp4 渲染完再传**——传了渲染中的文件 B 站收残档转码失败（BV13fyJz6EQJ 死稿教训），上传前 `-i` 验 Duration。
+- **换视频源（补歌词重投）**：`POST https://member.bilibili.com/x/vu/web/edit?csrf=<bili_jct>`，`videos` 里把同一 aid 的 `filename`/`cid` 换成新上传的，`web_os=1`；BVID 不变，重新进审核。2026-12-12 两条实测成功。
+- 删稿件无可用 API，网页创作中心手动删。
+
+## 合集（新版 season）API
+
+- 建合集：`POST https://member.bilibili.com/x2/creative/web/season/add?csrf=<bili_jct>`，JSON `{"title","cover","desc","captcha_token":""}` → `data` 是 season_id。封面用 `BiliUploader.cover_up()` 返回的 URL。
+- 查默认分组：`GET /x2/creative/web/seasons?pn=1&ps=30&order=desc&sort=mtime&filter=1` → `seasons[].sections.sections[].id` 是 sectionId（「正片」）。
+- 加稿件：`POST /x2/creative/web/season/section/episodes/add?csrf=`，JSON `{"sectionId", "episodes":[{"title","cid","aid","charging_pay":0}], "csrf"}`。**`charging_pay` 必须是 0/1 整数，传 `false` 会 -400**。
+- 稿件 cid 用 `/x/client/archive/view?aid=<aid>` 查。
+
+## Pixiv 投稿（2026-12-12 实战）
+
+- 本机直连 Pixiv 超时，走 Clash `127.0.0.1:7890`；Playwright + Edge 可用。
+- 登录 `https://accounts.pixiv.net/login`：填邮箱/密码后点「登录」。reCAPTCHA 偶尔返回 `common:error.recaptcha.invalid`，**重开页面/隔一会儿重试**即可；成功后保存 `storageState`。
+- 投稿页 `https://www.pixiv.net/illustration/create`：
+  - 文件 `input[type=file][name="files[]"]`；标题 `input[name=title]`；说明 `textarea[name=comment]`。
+  - 标签 `input[placeholder=标签]`，逐条输入 + Enter。**Pixiv 按空格拆标签**，`BanG Dream!` 会变成 `BanG` + `Dream!`；站内正解是 `BanG_Dream!`（约 7.9 万件）。
+  - 必填：`x_restrict=general`（全年龄）、`sexual=false`（无性描写）、`ai_type=aiGenerated`（AI生成作品）、`restrict=public`。
+  - 第二个作品可能弹「安全检查」reCAPTCHA；等 10~20 秒/重开页面通常会消失。
+  - 提交：最后一个可见的 `投稿` 按钮；成功后跳个人页。
+- 查作品 ID：`/ajax/user/<uid>/profile/top`；改标签在作品页点标签编辑按钮，删掉错误标签，`追加标签` 输入 `BanG_Dream!`。
+- 发布后核对：`aiType=2`（AI生成）、`xRestrict=0`、`visibilityScope=0`。
+- 2026-12-12 实测作品：
+  - 高松灯 · 白花田 https://www.pixiv.net/artworks/153144844
+  - 高松灯 · 湖边 https://www.pixiv.net/artworks/153145116
+
+## DDSP-SVC（路边墨缇斯 / H 盘整合包）
+
+- 推理 **`main_reflow.py` 固定 `-k 0 -f 0`**：不用 DDSP 做升调/降调（`-k`/`-f` 易哑、和伴奏跑调）。
+- **要做女调 / 低 key 等版本**：与 RVC 同一套 stem——干声、和声、伴奏先 rubberband（或复用 `lead_f3.wav`、`inst_f3.wav`、`backing_f3.wav`），再 DDSP 换声；混音也用同移调档伴奏/和声。
+- 对照 B 站分 P 时：P 标题写「女调+3」就用 `*_f3` 原曲分离链，**不要**拿 `lead_dry` + DDSP `-k 3`。
+- CLI 示例：`H:\othercode\DDSP-SVC-6.2-Win\app\runtime\python.exe main_reflow.py -m models\...\model.pt -i <已对齐移调的 lead.wav> -o out.wav -k 0 -f 0 -pe rmvpe`
+- 批处理脚本：`E:\code\--karaoke\run_ddsp_mari_songs.ps1`（按曲配置 lead/inst/back 路径）。
 
 ## 女调版做法（BTS 验证）
 
