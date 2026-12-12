@@ -179,6 +179,8 @@ def main():
     ap.add_argument("--model", default="IochiMari")
     ap.add_argument("--pitch", type=int, default=12, help="变调半音（男声源→女声默认+12）")
     ap.add_argument("--index-rate", type=float, default=0.5)
+    ap.add_argument("--inst", default=None, help="mix：伴奏 wav（默认同目录 inst.wav）")
+    ap.add_argument("--backing", default=None, help="mix：和声 wav（默认同目录 backing.wav）")
     a = ap.parse_args()
 
     if a.step in ("convert", "all"):
@@ -205,8 +207,8 @@ def main():
         return
     if a.step == "mix":
         voc_fx = Path(a.src)
-        inst = voc_fx.parent / "inst.wav"
-        backing = voc_fx.parent / "backing.wav"
+        inst = Path(a.inst) if a.inst else voc_fx.parent / "inst.wav"
+        backing = Path(a.backing) if a.backing else voc_fx.parent / "backing.wav"
         step_mix(voc_fx, inst, backing, voc_fx.parent, name)
         return
 

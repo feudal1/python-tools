@@ -7,15 +7,17 @@
 讲课会触发 CUDNN_STATUS_NOT_SUPPORTED。这里先在低能量点切段；rvc-python 内部
 仍会继续按静音细分，模型和 HuBERT 在一个 worker 进程里常驻，不为每段重复加载。
 
-媒体产物默认放 E:\\media\\linear_algebra_mari\\，不进仓库。
+媒体产物不进仓库，默认根目录 H:\\media（可用环境变量 LECTURE_MEDIA_ROOT 覆盖）。
+默认课 MIT Strang：H:\\media\\linear_algebra_mari_strang。利伯缇用 --course liberty。
 用法（在 python-tools 目录）：
-  .venv\\Scripts\\python.exe ptools/tts/lecture_voice_swap.py --start 4 --end 4
-  .venv\\Scripts\\python.exe ptools/tts/lecture_voice_swap.py --start 4          # 4 到 42
+  .venv\\Scripts\\python.exe ptools/tts/lecture_voice_swap.py --start 1 --end 1
+  .venv\\Scripts\\python.exe ptools/tts/lecture_voice_swap.py --start 1          # 1 到 35
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,16 +30,96 @@ PY_MAIN = ROOT / ".venv" / "Scripts" / "python.exe"
 PY_RVC = ROOT / ".venv-rvc" / "Scripts" / "python.exe"
 FFMPEG = ROOT / ".venv" / "Scripts" / "ffmpeg.exe"
 MODELS_DIR = TTS / "rvc_models"
+MEDIA_BASE = Path(os.environ.get("LECTURE_MEDIA_ROOT", r"H:\media"))
 
-BVID = "BV1zkcsz9E7t"
-MEDIA_ROOT = Path(r"E:\media\linear_algebra_mari")
+COURSES = {
+    # Gilbert Strang：几何直觉 + 节奏慢，公认最好啃的美国入门线代之一
+    "strang": {
+        "bvid": "BV1at411d79w",
+        "parts": 35,
+        "media": MEDIA_BASE / "linear_algebra_mari_strang",
+        "label": "MIT 18.06 Gilbert Strang",
+    },
+    "liberty": {
+        "bvid": "BV1zkcsz9E7t",
+        "parts": 42,
+        "media": MEDIA_BASE / "linear_algebra_mari",
+        "label": "Liberty University",
+    },
+    "songhao": {
+        "bvid": "BV1d7wAzsE8V",
+        "parts": 39,
+        "media": MEDIA_BASE / "mari_oneoff" / "BV1d7wAzsE8V",
+        "label": "宋浩《线性代数》课程视频 3.0",
+    },
+    "songhao_prob": {
+        "bvid": "BV1JXppejE8q",
+        "parts": 63,
+        "media": MEDIA_BASE / "anon_voice" / "songhao_prob",
+        "label": "宋浩《概率论与数理统计》教学视频 2.0",
+    },
+    "mech_feibiao": {
+        "bvid": "BV1sVkQzCELE",
+        "parts": 72,
+        "media": MEDIA_BASE / "anon_voice" / "mech_feibiao",
+        "label": "机械人必学 16 种非标机构",
+    },
+}
+
+BVID = COURSES["strang"]["bvid"]
+MEDIA_ROOT = COURSES["strang"]["media"]
 SRC_DIR = MEDIA_ROOT / "src"
 WORK_DIR = MEDIA_ROOT / "work"
 OUT_DIR = MEDIA_ROOT / "out"
+MAX_PARTS = COURSES["strang"]["parts"]
+OUT_SUFFIX = "mari"
+YTDLP_FORMAT = "bv*[height<=480]+ba/b[height<=480]/worst"
 INPUT_SR = 16000
 HOP = 160  # RVC 10ms 帧；切点和补齐都对齐它，拼回时不丢样本
 TAIL_PAD = INPUT_SR // 2  # 每段尾补 0.5s 静音；HuBERT 少出的末尾帧只吃静音，不咬掉讲课声
 CHUNK_FORMAT = 2
+
+
+def apply_oneoff_url(url: str, media_root: str) -> str:
+    global BVID, MEDIA_ROOT, SRC_DIR, WORK_DIR, OUT_DIR, MAX_PARTS
+    import re as _re
+
+    m = _re.search(r"(BV[0-9A-Za-z]{10})", url)
+    bvid = m.group(1) if m else "oneoff"
+    BVID = bvid
+    MEDIA_ROOT = Path(media_root) if media_root else MEDIA_BASE / "mari_oneoff" / bvid
+    SRC_DIR = MEDIA_ROOT / "src"
+    WORK_DIR = MEDIA_ROOT / "work"
+    OUT_DIR = MEDIA_ROOT / "out"
+    MAX_PARTS = 1
+    return url
+
+
+def step_download_url(page_url: str, force: bool = False) -> Path:
+    SRC_DIR.mkdir(parents=True, exist_ok=True)
+    dst = src_path(1)
+    part_file = dst.with_suffix(dst.suffix + ".part")
+    if dst.exists() and not part_file.exists() and not force:
+        print("source exists ->", dst, flush=True)
+        return dst
+    yt_dlp_download(page_url, str(SRC_DIR / "p01.%(ext)s"))
+    if not dst.exists():
+        raise RuntimeError(f"download missing: {dst}")
+    return dst
+
+
+def apply_course(name: str) -> str:
+    global BVID, MEDIA_ROOT, SRC_DIR, WORK_DIR, OUT_DIR, MAX_PARTS
+    if name not in COURSES:
+        raise SystemExit(f"unknown course {name!r}, choose from {list(COURSES)}")
+    c = COURSES[name]
+    BVID = c["bvid"]
+    MEDIA_ROOT = c["media"]
+    SRC_DIR = MEDIA_ROOT / "src"
+    WORK_DIR = MEDIA_ROOT / "work"
+    OUT_DIR = MEDIA_ROOT / "out"
+    MAX_PARTS = c["parts"]
+    return c["label"]
 
 
 def run(cmd, **kw) -> None:
@@ -76,11 +158,37 @@ def work_path(part: int) -> Path:
 
 
 def out_path(part: int) -> Path:
-    return OUT_DIR / f"p{part:02d}_mari.mp4"
+    return OUT_DIR / f"p{part:02d}_{OUT_SUFFIX}.mp4"
 
 
 def done_path(part: int) -> Path:
-    return OUT_DIR / f"p{part:02d}_mari.done.json"
+    return OUT_DIR / f"p{part:02d}_{OUT_SUFFIX}.done.json"
+
+
+def yt_dlp_download(url: str, out_template: str) -> None:
+    run(
+        [
+            PY_MAIN,
+            "-m",
+            "yt_dlp",
+            "--socket-timeout",
+            "120",
+            "--retries",
+            "10",
+            "--fragment-retries",
+            "15",
+            "--no-playlist",
+            "-f",
+            YTDLP_FORMAT,
+            "--merge-output-format",
+            "mp4",
+            "--ffmpeg-location",
+            PY_MAIN.parent,
+            "-o",
+            out_template,
+            url,
+        ]
+    )
 
 
 def step_download(part: int, force: bool = False) -> Path:
@@ -91,23 +199,7 @@ def step_download(part: int, force: bool = False) -> Path:
         print(f"p{part:02d} source exists -> {dst}", flush=True)
         return dst
     url = f"https://www.bilibili.com/video/{BVID}?p={part}"
-    run(
-        [
-            PY_MAIN,
-            "-m",
-            "yt_dlp",
-            "--no-playlist",
-            "-f",
-            "bv*+ba/b",
-            "--merge-output-format",
-            "mp4",
-            "--ffmpeg-location",
-            PY_MAIN.parent,
-            "-o",
-            str(SRC_DIR / f"p{part:02d}.%(ext)s"),
-            url,
-        ]
-    )
+    yt_dlp_download(url, str(SRC_DIR / f"p{part:02d}.%(ext)s"))
     if not dst.exists():
         raise RuntimeError(f"download missing: {dst}")
     return dst
@@ -400,7 +492,12 @@ def verify(src: Path, out: Path) -> dict:
 
 
 def config_of(args) -> dict:
-    return {"model": args.model, "pitch": args.pitch, "index_rate": args.index_rate}
+    return {
+        "model": args.model,
+        "pitch": args.pitch,
+        "index_rate": args.index_rate,
+        "out_suffix": OUT_SUFFIX,
+    }
 
 
 def already_done(part: int, args) -> bool:
@@ -446,9 +543,26 @@ def process_part(part: int, args) -> Path:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="线性代数讲课视频玛丽 RVC 批量换声")
-    ap.add_argument("--start", type=int, default=4)
-    ap.add_argument("--end", type=int, default=42)
-    ap.add_argument("--model", default="IochiMari")
+    ap.add_argument(
+        "--course",
+        choices=sorted(COURSES),
+        default="strang",
+        help="课源预设（strang；liberty；songhao 线代 3.0；songhao_prob 概率论 63 讲；mech_feibiao 非标机构 72 讲）",
+    )
+    ap.add_argument("--url", default="", help="单条 B 站视频/分 P 链接（与 --course 二选一）")
+    ap.add_argument(
+        "--media-root",
+        default="",
+        help="配合 --url 指定产物目录，默认 H:\\media\\mari_oneoff\\<BV>",
+    )
+    ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--end", type=int, default=None, help="默认同课全集数")
+    ap.add_argument("--model", default="IochiMari", help="rvc_models 下目录名，如 IochiMari、AnonChihaya")
+    ap.add_argument(
+        "--out-suffix",
+        default="",
+        help="成片文件名 p01_<suffix>.mp4，默认 mari；爱音课可用 anon",
+    )
     ap.add_argument("--pitch", type=int, default=12)
     ap.add_argument("--index-rate", type=float, default=0.5)
     ap.add_argument("--redownload", action="store_true")
@@ -461,11 +575,57 @@ def main() -> int:
     ap.add_argument("--index-path", default="", help=argparse.SUPPRESS)
     ap.add_argument("--version", default="v1", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    global OUT_SUFFIX
+    OUT_SUFFIX = (args.out_suffix or "mari").strip() or "mari"
 
     if args.rvc_worker:
         return rvc_worker(args)
-    if not 1 <= args.start <= args.end <= 42:
-        ap.error("require 1 <= start <= end <= 42")
+    if args.url:
+        label = apply_oneoff_url(args.url.strip(), args.media_root.strip())
+        args.start = 1
+        args.end = 1
+        print(f"oneoff url={label}", flush=True)
+        print(f"media={MEDIA_ROOT}", flush=True)
+        try:
+            work = work_path(1)
+            out = out_path(1)
+            if already_done(1, args):
+                print("done config exists, skip convert ->", out, flush=True)
+                src = src_path(1)
+                if not src.exists():
+                    src = step_download_url(label, force=args.redownload)
+                verify(src, out)
+                return 0
+            src = step_download_url(label, force=args.redownload)
+            wav = step_extract(src, work)
+            raw = step_convert(
+                wav, work, args.model, args.pitch, args.index_rate, keep_chunks=args.keep_chunks
+            )
+            step_finish(raw, src, work, out)
+            result = verify(src, out)
+            done_path(1).write_text(
+                json.dumps(
+                    {"config": config_of(args), "verify": result, "source": label},
+                    ensure_ascii=False,
+                    indent=1,
+                ),
+                encoding="utf-8",
+            )
+            if not args.keep_intermediates:
+                cleanup_intermediates(work)
+            print("ALL DONE ->", out, flush=True)
+            return 0
+        except Exception as e:
+            print("FAILED:", repr(e), flush=True)
+            return 1
+    label = apply_course(args.course)
+    if args.end is None:
+        args.end = MAX_PARTS
+    if not 1 <= args.start <= args.end <= MAX_PARTS:
+        ap.error(f"require 1 <= start <= end <= {MAX_PARTS} for {label}")
+    print(f"course={args.course} ({label}) {BVID} parts {args.start}-{args.end}", flush=True)
+    print(f"model={args.model} pitch={args.pitch} suffix={OUT_SUFFIX}", flush=True)
+    print(f"media={MEDIA_ROOT}", flush=True)
     failures = []
     for part in range(args.start, args.end + 1):
         try:

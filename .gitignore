@@ -131,3 +131,6 @@ ptools/tts/covers/
 # dufs 网页文件浏览器：exe + junction 根目录是运行时产物（2026-11-22）
 bin/
 
+
+# lecture video media (not tracked)
+phil_video/cond_prob/
