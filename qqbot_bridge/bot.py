@@ -4,6 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+from .cloudlog import CloudLog, make_msg
 from .config import Settings
 from .harnesses import dispatch, format_reply
 from .screenshot import capture_screen, new_screenshot_path
@@ -35,6 +36,28 @@ async def _reply_message(listener, message, text: str, chunk_size: int) -> None:
         await listener.send(openid, part)
 
 
+def _cloud(settings: Settings) -> CloudLog:
+    return CloudLog(
+        settings.cloud_url,
+        settings.cloud_key,
+        device="pc",
+        ftp_host=settings.cloud_ftp_host,
+        ftp_user=settings.cloud_ftp_user,
+        ftp_pass=settings.cloud_ftp_pass,
+        ftp_path=settings.cloud_ftp_path,
+        log=lambda msg: LOG.info("%s", msg),
+    )
+
+
+def _push_cloud(cloud: CloudLog, items: list[dict]) -> None:
+    """失败只记日志：聊天记录同步不能挡住 QQ 回复。"""
+    try:
+        count = cloud.push(items)
+        LOG.info("云端已同步 %d 条（共 %d 条）", len(items), count)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("云端同步失败：%s", exc)
+
+
 def run(settings: Settings) -> None:
     try:
         import botpy
@@ -50,6 +73,8 @@ def run(settings: Settings) -> None:
             "不要把 secret 粘贴到聊天里。"
         )
 
+    cloud = _cloud(settings)
+
     class Listener(botpy.Client):
         def __init__(self):
             super().__init__(intents=botpy.Intents(public_messages=True))
@@ -57,6 +82,16 @@ def run(settings: Settings) -> None:
 
         async def on_ready(self):
             LOG.info("QQ C2C 监听已启动；等待用户 %s 发消息", settings.qq_allowed_openid or "（未限制）")
+            if cloud.enabled:
+                LOG.info("聊天记录同步：%s（FTP 兜底 %s）", settings.cloud_url, settings.cloud_ftp_host)
+                try:
+                    items = await asyncio.to_thread(cloud.fetch, 1)
+                    LOG.info("云端可达，现有记录可用")
+                    del items
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("云端暂时读不到（不影响聊天）：%s", exc)
+            else:
+                LOG.info("未配置云端同步（QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY）")
 
         async def on_c2c_message_create(self, message: C2CMessage):
             author = _author_openid(message)
@@ -90,5 +125,9 @@ def run(settings: Settings) -> None:
                     LOG.exception("处理 QQ 消息失败")
                     reply = f"处理失败：{exc}"
                 await _reply_message(self, message, reply, settings.qq_chunk_size)
+
+                if cloud.enabled:
+                    items = [make_msg("user", user_text), make_msg("assistant", reply)]
+                    await asyncio.to_thread(_push_cloud, cloud, items)
 
     Listener().run(appid=settings.qq_appid, secret=settings.qq_secret)

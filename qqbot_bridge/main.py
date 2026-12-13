@@ -4,11 +4,25 @@ import argparse
 import asyncio
 import logging
 import sys
+import time
 from pathlib import Path
 
+from .cloudlog import CloudLog, render_html
 from .config import Settings, load_local_env
 from .harnesses import dispatch, format_reply
 from .screenshot import capture_screen, new_screenshot_path
+
+
+def _cloud(settings: Settings) -> CloudLog:
+    return CloudLog(
+        settings.cloud_url,
+        settings.cloud_key,
+        device="pc",
+        ftp_host=settings.cloud_ftp_host,
+        ftp_user=settings.cloud_ftp_user,
+        ftp_pass=settings.cloud_ftp_pass,
+        ftp_path=settings.cloud_ftp_path,
+    )
 
 
 def doctor(settings: Settings) -> int:
@@ -20,6 +34,10 @@ def doctor(settings: Settings) -> int:
     print(f"  GLM/ZCode: {'可用' if settings.glm_cli.is_file() else '找不到 CLI'}")
     print(f"  Codex: {settings.codex_cli}")
     print(f"  截图目录: {settings.screenshot_dir}")
+    if settings.cloud_url and settings.cloud_key:
+        print(f"  聊天记录云同步: {settings.cloud_url}（FTP 兜底 {settings.cloud_ftp_host}）")
+    else:
+        print("  聊天记录云同步: 未配置（QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY）")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")
@@ -41,6 +59,33 @@ async def dry_run(settings: Settings, text: str) -> int:
     return 0 if any(item.ok for item in results) else 1
 
 
+def history(settings: Settings, limit: int, html_path: str) -> int:
+    cloud = _cloud(settings)
+    if not cloud.enabled:
+        print("未配置云同步：在 python-tools/.env 写 QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY", file=sys.stderr)
+        return 2
+    try:
+        items, source = cloud.read(limit)
+    except Exception as exc:  # noqa: BLE001
+        print(f"读取失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"来源 {source}，最近 {len(items)} 条：\n")
+    for m in items:
+        ts = int(m.get("ts") or 0) / 1000
+        stamp = time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "--"
+        who = ("我" if m.get("role") == "assistant" else "先生") + (
+            "·电脑" if m.get("device") == "pc" else ("·手机" if m.get("device") == "phone" else "")
+        )
+        text = str(m.get("text") or "").replace("\n", " ")
+        print(f"[{stamp}] {who}: {text}")
+    if html_path:
+        out = Path(html_path).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_html(items, "QQ 聊天记录（本地导出）"), encoding="utf-8")
+        print(f"\nHTML 已写入 {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_local_env()
     parser = argparse.ArgumentParser(description="QQ C2C → 截图 → GLM/Codex harness bridge")
@@ -49,12 +94,17 @@ def main(argv: list[str] | None = None) -> int:
     dry = sub.add_parser("dry-run", help="不连接 QQ，截屏并测试 harness")
     dry.add_argument("text")
     sub.add_parser("start", help="启动 QQ C2C 监听")
+    hist = sub.add_parser("history", help="读云端聊天记录（HTTP 不通自动走 FTP）")
+    hist.add_argument("--limit", type=int, default=100)
+    hist.add_argument("--html", default="", help="另存成本地 HTML 页面")
     args = parser.parse_args(argv)
     settings = Settings.from_env()
     if args.command == "doctor":
         return doctor(settings)
     if args.command == "dry-run":
         return asyncio.run(dry_run(settings, args.text))
+    if args.command == "history":
+        return history(settings, max(1, args.limit), args.html)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     from .bot import run
@@ -71,4 +121,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

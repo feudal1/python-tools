@@ -65,6 +65,12 @@ class Settings:
     allow_edit: bool
     buddy_url: str
     buddy_timeout: float
+    cloud_url: str
+    cloud_key: str
+    cloud_ftp_host: str
+    cloud_ftp_user: str
+    cloud_ftp_pass: str
+    cloud_ftp_path: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -111,6 +117,14 @@ class Settings:
             allow_edit=_env_bool("QQBOT_ALLOW_EDIT", False),
             buddy_url=_env("QQBOT_BUDDY_URL", "http://127.0.0.1:8797/api/chat"),
             buddy_timeout=max(10.0, _env_float("QQBOT_BUDDY_TIMEOUT", 120.0)),
+            cloud_url=_env("QQBOT_CLOUD_URL", ""),
+            cloud_key=_env("QQBOT_CLOUD_KEY", ""),
+            cloud_ftp_host=_env("QQBOT_CLOUD_FTP_HOST", "ftpupload.net"),
+            cloud_ftp_user=_env("QQBOT_CLOUD_FTP_USER", ""),
+            cloud_ftp_pass=_env("QQBOT_CLOUD_FTP_PASS", ""),
+            cloud_ftp_path=_env(
+                "QQBOT_CLOUD_FTP_PATH", "/feudal.ifree.page/htdocs/qqbot/messages.json"
+            ),
         )
 
 
