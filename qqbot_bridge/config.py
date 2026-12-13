@@ -79,6 +79,8 @@ class Settings:
     qq_group_images: bool
     qq_group_state: Path
     qq_plain_url: str
+    qq_plain_provider: str
+    qq_plain_config: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -142,6 +144,10 @@ class Settings:
             qq_group_images=_env_bool("QQBOT_GROUP_IMAGES", True),
             qq_group_state=Path(_env("QQBOT_GROUP_STATE", str(DEFAULT_GROUP_STATE))),
             qq_plain_url=_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat"),
+            qq_plain_provider=_env("QQBOT_PLAIN_PROVIDER"),
+            qq_plain_config=_env(
+                "QQBOT_PLAIN_CONFIG", str(REPO_ROOT / "game-buddy" / "app" / "config.json")
+            ),
         )
 
 

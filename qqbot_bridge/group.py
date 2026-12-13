@@ -332,6 +332,7 @@ class GroupBridge:
             "disableTools": True,
             "chatSessionKey": "qqbot-group",
             "reasoning_effort": "none",
+            "provider": self._plain_provider(),
         }
         req = urllib.request.Request(
             self.settings.qq_plain_url,
@@ -345,6 +346,21 @@ class GroupBridge:
             LOG.warning("plainCompletion 也不可用：%s", exc)
             return ""
         return str(data.get("reply") or "").strip()
+
+    def _plain_provider(self) -> str:
+        """chat-proxy 不点名 provider 时会报缺少 DEEPSEEK_API_KEY；跟着陪玩的 ai_provider 走。"""
+        if self.settings.qq_plain_provider:
+            return self.settings.qq_plain_provider
+        try:
+            cfg = json.loads(
+                Path(self.settings.qq_plain_config).read_text(encoding="utf-8")
+            )
+            name = str(cfg.get("ai_provider") or "").strip()
+            if name:
+                return name
+        except Exception:  # noqa: BLE001 - 读不到就用默认
+            pass
+        return "wawa"
 
     def _download_image(self, url: str) -> bytes:
         try:
