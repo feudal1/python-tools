@@ -1,0 +1,371 @@
+"""QQ 群消息接进陪玩 AI（2026-12-13 用户需求）。
+
+用户原话：「我的 ai 陪玩要能接到 767062338 我的群消息，群消息就我发的百分百回复，
+别人发的 @ai 或者我才回复。」
+
+官方机器人在群里默认只推 @机器人 的消息；群主把「机器人可获取的群聊消息范围」设为
+「获取群内全部消息」后，网关会改推 ``GROUP_MESSAGE_CREATE``（全量），本模块两种事件
+都接。回复走被动回复（带原消息 msg_id），不占主动消息额度。
+
+判定规则（用户 2026-12-13 定）：
+- 发消息的是群主（本机用户自己，``member_role == "owner"``）→ 每条都回；
+- 别人发的 → 只有 @机器人（is_you）或 @群主 才回，其余只进上下文、不回。
+
+botpy 1.2.1 没有 ``GROUP_MESSAGE_CREATE`` 的解析器，靠 ``install_group_parsers()``
+把两种群事件都改成原样把网关 payload 交给 ``on_group_raw``，字段（member_role、
+mentions.is_you、attachments）比 botpy 的 GroupMessage 对象全。
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import re
+import time
+import urllib.error
+import urllib.request
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from .config import Settings
+
+LOG = logging.getLogger("qqbot_bridge")
+
+GROUP_EVENTS = ("GROUP_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE")
+AT_TAG = re.compile(r"<@!?([^>\s]+)>")
+ROLE_OWNER = "owner"
+ROLE_ADMIN = "admin"
+IMAGE_MAX_BYTES = 4 * 1024 * 1024
+
+
+@dataclass
+class GroupEvent:
+    event: str
+    msg_id: str
+    group_openid: str
+    member_openid: str
+    role: str
+    nickname: str
+    content: str
+    mentions: list[dict] = field(default_factory=list)
+    attachments: list[dict] = field(default_factory=list)
+    author_bot: bool = False
+    ts: float = 0.0
+    raw: dict = field(default_factory=dict, repr=False)
+
+    @property
+    def is_at_event(self) -> bool:
+        return self.event == "GROUP_AT_MESSAGE_CREATE"
+
+    def mentions_bot(self) -> bool:
+        return self.is_at_event or any(bool(m.get("is_you")) for m in self.mentions)
+
+    def mentions_owner(self, owner_ids: set[str]) -> bool:
+        """@群主：mentions 里带 member_role=owner 的最稳（不依赖先学到 openid）。"""
+        for m in self.mentions:
+            if str(m.get("member_role") or "") == ROLE_OWNER and str(m.get("scope") or "single") == "single":
+                return True
+            if str(m.get("member_openid") or "") in owner_ids:
+                return True
+        return False
+
+    def image_urls(self, limit: int = 2) -> list[str]:
+        urls: list[str] = []
+        for item in self.attachments:
+            ctype = str(item.get("content_type") or "")
+            if ctype.startswith("image/") and item.get("url"):
+                urls.append(str(item["url"]))
+            if len(urls) >= limit:
+                break
+        return urls
+
+    def has_voice(self) -> bool:
+        return any(str(i.get("content_type") or "") == "voice" for i in self.attachments)
+
+
+def _rfc3339_ts(value: str) -> float:
+    if not value:
+        return 0.0
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def plain_text(ev: GroupEvent) -> str:
+    """把 ``<@openid>`` 换成 ``@昵称``，顺手压掉多余空白。"""
+    names = {}
+    for m in ev.mentions:
+        oid = str(m.get("member_openid") or m.get("id") or "")
+        if oid:
+            names[oid] = str(m.get("member_nickname") or m.get("username") or "某人")
+    text = AT_TAG.sub(lambda mt: "@" + names.get(mt.group(1), "某人"), ev.content or "")
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def should_reply(ev: GroupEvent, owner_ids: set[str]) -> tuple[bool, str]:
+    """用户 2026-12-13 定的规则：群主每条都回，别人 @机器人/@群主 才回。"""
+    if ev.author_bot:
+        return False, "bot"
+    if ev.role == ROLE_OWNER:
+        return True, "owner"
+    if ev.mentions_bot():
+        return True, "at_bot"
+    if ev.mentions_owner(owner_ids):
+        return True, "at_owner"
+    return False, "ignored"
+
+
+def parse_event(payload: dict) -> GroupEvent | None:
+    """网关 payload（``{"t": ..., "d": {...}}``）→ GroupEvent；非群消息返回 None。"""
+    if not isinstance(payload, dict):
+        return None
+    event = str(payload.get("t") or "")
+    if event not in GROUP_EVENTS:
+        return None
+    data = payload.get("d") or {}
+    author = data.get("author") or {}
+    member_openid = str(author.get("member_openid") or author.get("id") or "")
+    mentions = [m for m in (data.get("mentions") or []) if isinstance(m, dict)]
+    attachments = [a for a in (data.get("attachments") or []) if isinstance(a, dict)]
+    return GroupEvent(
+        event=event,
+        msg_id=str(data.get("id") or ""),
+        group_openid=str(data.get("group_openid") or ""),
+        member_openid=member_openid,
+        role=str(author.get("member_role") or ""),
+        nickname=str(
+            author.get("member_nickname") or author.get("username") or member_openid[:8] or "某人"
+        ),
+        content=str(data.get("content") or ""),
+        mentions=mentions,
+        attachments=attachments,
+        author_bot=bool(author.get("bot")),
+        ts=_rfc3339_ts(str(data.get("timestamp") or "")),
+        raw=data,
+    )
+
+
+def split_chunks(text: str, size: int, limit: int = 5) -> list[str]:
+    text = (text or "").strip()
+    if not text:
+        return []
+    chunks = [text[i : i + size] for i in range(0, len(text), size)]
+    if len(chunks) > limit:
+        chunks = chunks[:limit]
+        chunks[-1] = chunks[-1][: max(0, size - 12)].rstrip() + "\n…（后面还有，先说到这）"
+    return chunks
+
+
+class GroupBridge:
+    """群消息 → 陪玩 AI（game-buddy 8797）→ 回到群里。
+
+    ``send`` 是 async 可调用：``send(group_openid, msg_id, content, seq)``。
+    """
+
+    def __init__(self, settings: Settings, send):
+        self.settings = settings
+        self._send = send
+        self._lock = asyncio.Lock()
+        self._seen: dict[str, float] = {}
+        self._recent: deque[str] = deque(maxlen=max(0, settings.qq_group_context))
+        self.group_openid = settings.qq_group_id
+        self.owner_ids: set[str] = set(settings.qq_group_owner_openids)
+        self._state_path = Path(settings.qq_group_state)
+        self._load_state()
+
+    # ---- 学到的群 / 群主 openid 落盘（重启后「@我」也认得）----
+    def _load_state(self) -> None:
+        try:
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - 没有/坏了都当空的
+            return
+        if not self.group_openid:
+            self.group_openid = str(data.get("group_openid") or "")
+        for oid in data.get("owner_openids") or []:
+            self.owner_ids.add(str(oid))
+
+    def _save_state(self) -> None:
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            self._state_path.write_text(
+                json.dumps(
+                    {
+                        "group_openid": self.group_openid,
+                        "owner_openids": sorted(self.owner_ids),
+                        "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception as exc:  # noqa: BLE001 - 落盘失败不影响回话
+            LOG.warning("群状态落盘失败：%s", exc)
+
+    # ---- 事件入口 ----
+    async def on_event(self, payload: dict) -> None:
+        ev = parse_event(payload)
+        if ev is None or not ev.msg_id:
+            return
+        if ev.msg_id in self._seen:
+            return
+        self._seen[ev.msg_id] = time.time()
+        if len(self._seen) > 400:
+            cutoff = time.time() - 3600
+            self._seen = {k: v for k, v in self._seen.items() if v >= cutoff}
+        if self.group_openid and ev.group_openid != self.group_openid:
+            LOG.info("忽略其它群消息（群 openid 已锁定）")
+            return
+        if not self.group_openid and ev.group_openid:
+            self.group_openid = ev.group_openid
+            LOG.info("群 openid 已锁定为 %s（写在 %s，想换群删掉这个文件）",
+                     ev.group_openid, self._state_path)
+        if ev.role == ROLE_OWNER and ev.member_openid and ev.member_openid not in self.owner_ids:
+            self.owner_ids.add(ev.member_openid)
+            LOG.info("记下群主 openid=%s（别人 @群主 才回）", ev.member_openid)
+
+        text = plain_text(ev)
+        if not text and not ev.attachments:
+            return
+        if ev.ts and (time.time() - ev.ts) > self.settings.qq_group_max_age:
+            LOG.info("跳过 %d 秒前的旧群消息", int(time.time() - ev.ts))
+            return
+
+        ok, reason = should_reply(ev, self.owner_ids)
+        if reason == "owner":
+            self._save_state()
+        # 群里所有人的话都进上下文（重启不保留），别人闲聊时 AI 也看得懂
+        if text:
+            self._recent.append(f"{ev.nickname}：{text[:160]}")
+        if not ok:
+            LOG.info("群消息不进回复（%s）：%s", reason, (text or "（非文本）")[:60])
+            return
+
+        async with self._lock:
+            reply = await self._answer(ev, text, reason)
+            if not reply:
+                return
+            chunks = split_chunks(reply, min(self.settings.qq_chunk_size, 900))
+            for idx, chunk in enumerate(chunks, start=1):
+                try:
+                    await self._send(ev.group_openid, ev.msg_id, chunk, idx)
+                except Exception as exc:  # noqa: BLE001 - 回复失败只记日志
+                    LOG.warning("群回复发送失败（第 %d 段）：%s", idx, exc)
+                    break
+            if text:
+                self._recent.append(f"玛丽：{reply[:160]}")
+            LOG.info("群消息已回（%s/共 %d 段）：%s", reason, len(chunks), reply[:60])
+
+    async def _answer(self, ev: GroupEvent, text: str, reason: str) -> str:
+        images: list[str] = []
+        if self.settings.qq_group_images:
+            for url in ev.image_urls():
+                raw = await asyncio.to_thread(self._download_image, url)
+                if raw:
+                    images.append(base64.b64encode(raw).decode("ascii"))
+        prompt = self._build_prompt(ev, text, reason)
+        reply = await asyncio.to_thread(self._ask_buddy, prompt, images)
+        if reply:
+            return reply
+        reply = await asyncio.to_thread(self._ask_plain, prompt)
+        return reply or "（玛丽这边脑子还没连上，等一下下再跟我说）"
+
+    def _build_prompt(self, ev: GroupEvent, text: str, reason: str) -> str:
+        lines: list[str] = []
+        if self._recent:
+            lines.append("【群聊最近的发言】")
+            lines.extend(self._recent)
+        lines.append(f"【现在「{ev.nickname}」说】")
+        lines.append(text or "（发了一张图/表情，没配字）")
+        if ev.has_voice():
+            lines.append("（这条是语音消息，你这边听不到声音）")
+        lines.append("")
+        if reason == "owner":
+            lines.append("（这是群主、也就是我本人说的，直接自然地接话）")
+        elif reason == "at_bot":
+            lines.append("（群里有人 @ 了你，回他一句）")
+        else:
+            lines.append("（群里有人 @ 了群主，你替群主接一句）")
+        return "\n".join(lines)
+
+    # ---- 下游：陪玩 AI（带人设+记忆），连不上退回工作助手 plainCompletion ----
+    def _ask_buddy(self, prompt: str, images: list[str]) -> str:
+        payload: dict = {"text": prompt, "source": "qqgroup"}
+        if images:
+            payload["images"] = images
+        req = urllib.request.Request(
+            self.settings.buddy_url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.settings.buddy_timeout) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("陪玩接口不可用（改走 plainCompletion）：%s", exc)
+            return ""
+        if not result.get("ok"):
+            LOG.warning("陪玩回复失败：%s", result.get("error"))
+            return ""
+        return str(result.get("reply") or "").strip()
+
+    def _ask_plain(self, prompt: str) -> str:
+        body = {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是伊落玛丽，正在 QQ 群里和朋友聊天。用中文口语回复，简短自然，"
+                        "两三句以内；不要输出日文、不要写成「日：/中：」两行、"
+                        "不要提你是 AI 或模型，不要用 markdown。"
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "plainCompletion": True,
+            "noMemoryInject": True,
+            "disableTools": True,
+            "chatSessionKey": "qqbot-group",
+            "reasoning_effort": "none",
+        }
+        req = urllib.request.Request(
+            self.settings.qq_plain_url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.settings.buddy_timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("plainCompletion 也不可用：%s", exc)
+            return ""
+        return str(data.get("reply") or "").strip()
+
+    def _download_image(self, url: str) -> bytes:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read(IMAGE_MAX_BYTES + 1)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            LOG.info("群图片下载失败：%s", exc)
+            return b""
+        if len(raw) > IMAGE_MAX_BYTES:
+            LOG.info("群图片太大（>%dKB），跳过", IMAGE_MAX_BYTES // 1024)
+            return b""
+        return raw
+
+
+def install_group_parsers() -> None:
+    """botpy 1.2.1 缺 GROUP_MESSAGE_CREATE；两种群事件都原样交给 on_group_raw。"""
+    from botpy.connection import ConnectionState
+
+    def _raw(self, payload):  # noqa: ANN001 - botpy 解析器签名
+        self._dispatch("group_raw", payload)
+
+    ConnectionState.parse_group_message_create = _raw
+    ConnectionState.parse_group_at_message_create = _raw

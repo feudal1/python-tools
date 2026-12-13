@@ -38,6 +38,10 @@ def doctor(settings: Settings) -> int:
         print(f"  聊天记录云同步: {settings.cloud_url}（FTP 兜底 {settings.cloud_ftp_host}）")
     else:
         print("  聊天记录云同步: 未配置（QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY）")
+    print(f"  QQ 群: {'锁定 ' + settings.qq_group_id if settings.qq_group_id else '首次收到群消息自动锁定'}")
+    print(f"  群主 openid: {', '.join(settings.qq_group_owner_openids) or '按 member_role=owner 自动认'}")
+    print(f"  群状态文件: {settings.qq_group_state}")
+    print(f"  群兜底模型口: {settings.qq_plain_url}")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")

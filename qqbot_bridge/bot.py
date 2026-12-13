@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .cloudlog import CloudLog, make_msg
 from .config import Settings
+from .group import GroupBridge, install_group_parsers
 from .harnesses import dispatch, format_reply
 from .screenshot import capture_screen, new_screenshot_path
 
@@ -74,14 +75,35 @@ def run(settings: Settings) -> None:
         )
 
     cloud = _cloud(settings)
+    install_group_parsers()
 
     class Listener(botpy.Client):
         def __init__(self):
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
+            # 群消息：群主每条都回、别人 @机器人 或 @群主 才回（group.py）
+            self.group = GroupBridge(settings, self._send_group)
+
+        async def _send_group(self, group_openid: str, msg_id: str, content: str, seq: int) -> None:
+            await self.api.post_group_message(
+                group_openid=group_openid,
+                content=content,
+                msg_id=msg_id,
+                msg_seq=seq,
+            )
+
+        async def on_group_raw(self, payload):
+            try:
+                await self.group.on_event(payload)
+            except Exception:  # noqa: BLE001 - 群消息出错不能把整个监听带掉
+                LOG.exception("处理群消息失败")
 
         async def on_ready(self):
             LOG.info("QQ C2C 监听已启动；等待用户 %s 发消息", settings.qq_allowed_openid or "（未限制）")
+            LOG.info(
+                "QQ 群监听已启用：%s（群主每条都回，别人 @机器人/@群主 才回）",
+                ("锁定 " + settings.qq_group_id) if settings.qq_group_id else "首次收到群消息时自动锁定",
+            )
             if cloud.enabled:
                 LOG.info("聊天记录同步：%s（FTP 兜底 %s）", settings.cloud_url, settings.cloud_ftp_host)
                 try:

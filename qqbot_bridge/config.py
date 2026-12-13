@@ -8,6 +8,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MY_PYTHON_ROOT = REPO_ROOT / "my_python"
 DEFAULT_SCREENSHOT_DIR = Path(r"E:\my_data\qqbot_screenshots")
+DEFAULT_GROUP_STATE = Path(r"E:\my_data\qqbot_group\state.json")
 DEFAULT_ZCODE_CLI = Path(r"D:\zcode\resources\glm\zcode.cjs")
 DEFAULT_CURSOR_CLI = Path(os.environ.get("LOCALAPPDATA", "")) / "cursor-agent" / "agent.cmd"
 
@@ -71,6 +72,13 @@ class Settings:
     cloud_ftp_user: str
     cloud_ftp_pass: str
     cloud_ftp_path: str
+    qq_group_id: str
+    qq_group_owner_openids: tuple[str, ...]
+    qq_group_context: int
+    qq_group_max_age: float
+    qq_group_images: bool
+    qq_group_state: Path
+    qq_plain_url: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -125,6 +133,15 @@ class Settings:
             cloud_ftp_path=_env(
                 "QQBOT_CLOUD_FTP_PATH", "/feudal.ifree.page/htdocs/qqbot/messages.json"
             ),
+            qq_group_id=_env("QQBOT_GROUP_ID"),
+            qq_group_owner_openids=tuple(
+                x.strip() for x in _env("QQBOT_GROUP_OWNER_OPENIDS").split(",") if x.strip()
+            ),
+            qq_group_context=max(0, min(30, _env_int("QQBOT_GROUP_CONTEXT", 6))),
+            qq_group_max_age=max(60.0, _env_float("QQBOT_GROUP_MAX_AGE", 600.0)),
+            qq_group_images=_env_bool("QQBOT_GROUP_IMAGES", True),
+            qq_group_state=Path(_env("QQBOT_GROUP_STATE", str(DEFAULT_GROUP_STATE))),
+            qq_plain_url=_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat"),
         )
 
 
