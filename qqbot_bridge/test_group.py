@@ -50,6 +50,9 @@ def settings(tmp: str) -> Settings:
         qq_group_images=False,
         qq_group_state=Path(tmp) / "state.json",
         qq_chunk_size=200,
+        # 老用例按「每条都回」验证，攒消息另有 BatchTests
+        qq_batch_quiet=0.0,
+        qq_batch_max_wait=0.0,
     )
 
 
@@ -173,6 +176,66 @@ class BridgeTests(unittest.TestCase):
             bridge._ask_buddy = lambda prompt, images: "啊" * 450
             asyncio.run(bridge.on_event(payload(role="owner", member=OWNER)))
             self.assertEqual(sent, [1, 2, 3])
+
+
+class BatchTests(unittest.TestCase):
+    """2026-12-14：别一句一句回，等安静下来把这一串一起读了一起回。"""
+
+    def _bridge(self, tmp: str, quiet: float):
+        cfg = dataclasses.replace(settings(tmp), qq_batch_quiet=quiet)
+        bridge = GroupBridge(cfg, None)
+        sent: list[tuple[str, int, str]] = []
+        prompts: list[str] = []
+
+        async def send(group_openid, msg_id, content, seq):
+            sent.append((msg_id, seq, content))
+
+        bridge._send = send
+        bridge._ask_buddy = lambda prompt, images: (prompts.append(prompt), "嗯嗯")[1]
+        return bridge, sent, prompts
+
+    def test_waits_for_quiet_then_answers_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge, sent, prompts = self._bridge(tmp, 0.3)
+            try:
+                async def scenario():
+                    for mid, text in (("s1", "第一句"), ("s2", "第二句"), ("s3", "第三句")):
+                        await bridge.on_event(
+                            payload(mid=mid, role="owner", member=OWNER, content=text)
+                        )
+                        await asyncio.sleep(0.1)
+                    self.assertEqual(sent, [], "还没安静下来就不该回")
+                    await asyncio.sleep(1.2)
+
+                asyncio.run(scenario())
+            finally:
+                bridge._batcher.stop()
+            self.assertEqual(len(sent), 1, "整批只回一条")
+            self.assertEqual(sent[0][0], "s3", "锚在最新那条消息上")
+            for word in ("第一句", "第二句", "第三句"):
+                self.assertIn(word, prompts[0])
+
+    def test_other_people_talking_extends_the_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge, sent, prompts = self._bridge(tmp, 0.3)
+            try:
+                async def scenario():
+                    await bridge.on_event(
+                        payload(mid="o1", role="owner", member=OWNER, content="我开个头")
+                    )
+                    await asyncio.sleep(0.2)
+                    for i in range(3):
+                        await bridge.on_event(payload(mid=f"x{i}", content=f"插话{i}"))
+                        await asyncio.sleep(0.2)
+                    self.assertEqual(sent, [], "别人还在说话，先别插话")
+                    await asyncio.sleep(1.2)
+
+                asyncio.run(scenario())
+            finally:
+                bridge._batcher.stop()
+            self.assertEqual(len(sent), 1)
+            self.assertIn("我开个头", prompts[0])
+            self.assertIn("插话2", prompts[0])
 
 
 if __name__ == "__main__":

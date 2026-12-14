@@ -42,6 +42,10 @@ def doctor(settings: Settings) -> int:
     print(f"  群主 openid: {', '.join(settings.qq_group_owner_openids) or '按 member_role=owner 自动认'}")
     print(f"  群状态文件: {settings.qq_group_state}")
     print(f"  群兜底模型口: {settings.qq_plain_url}")
+    if settings.qq_batch_quiet > 0:
+        print(f"  回复节奏: 攒消息，安静 {int(settings.qq_batch_quiet)} 秒后一起回一条")
+    else:
+        print("  回复节奏: 每条都回（QQBOT_BATCH_QUIET=0）")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")

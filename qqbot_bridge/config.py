@@ -78,6 +78,8 @@ class Settings:
     qq_group_max_age: float
     qq_group_images: bool
     qq_group_state: Path
+    qq_batch_quiet: float
+    qq_batch_max_wait: float
     qq_plain_url: str
     qq_plain_provider: str
     qq_plain_config: str
@@ -143,6 +145,8 @@ class Settings:
             qq_group_max_age=max(60.0, _env_float("QQBOT_GROUP_MAX_AGE", 600.0)),
             qq_group_images=_env_bool("QQBOT_GROUP_IMAGES", True),
             qq_group_state=Path(_env("QQBOT_GROUP_STATE", str(DEFAULT_GROUP_STATE))),
+            qq_batch_quiet=max(0.0, _env_float("QQBOT_BATCH_QUIET", 300.0)),
+            qq_batch_max_wait=max(0.0, _env_float("QQBOT_BATCH_MAX_WAIT", 0.0)),
             qq_plain_url=_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat"),
             qq_plain_provider=_env("QQBOT_PLAIN_PROVIDER"),
             qq_plain_config=_env(

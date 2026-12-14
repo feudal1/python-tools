@@ -1,0 +1,90 @@
+import asyncio
+import unittest
+
+from qqbot_bridge.batch import Pending, QuietBatcher
+from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS
+
+
+class QuietBatcherTests(unittest.TestCase):
+    def test_disabled_when_quiet_is_zero(self):
+        batcher = QuietBatcher(0, lambda key, items: asyncio.sleep(0))
+        self.assertFalse(batcher.enabled)
+
+    def test_quiet_window_flushes_once_with_all_items(self):
+        flushed: list[tuple[str, list[Pending]]] = []
+
+        async def flush(key, items):
+            flushed.append((key, items))
+
+        async def scenario():
+            batcher = QuietBatcher(0.2, flush)
+            try:
+                batcher.add("g1", Pending("我", "一", "m1"))
+                await asyncio.sleep(0.1)
+                batcher.add("g1", Pending("我", "二", "m2"))
+                self.assertEqual(batcher.count("g1"), 2)
+                await asyncio.sleep(0.1)
+                self.assertEqual(flushed, [], "安静时间还没到")
+                await asyncio.sleep(0.6)
+            finally:
+                batcher.stop()
+
+        asyncio.run(scenario())
+        self.assertEqual(len(flushed), 1)
+        key, items = flushed[0]
+        self.assertEqual(key, "g1")
+        self.assertEqual([i.text for i in items], ["一", "二"])
+        self.assertEqual(items[-1].msg_id, "m2")
+
+    def test_touch_extends_the_wait(self):
+        flushed: list[str] = []
+
+        async def flush(key, items):
+            flushed.append(key)
+
+        async def scenario():
+            batcher = QuietBatcher(0.25, flush)
+            try:
+                batcher.add("g1", Pending("我", "一", "m1"))
+                await asyncio.sleep(0.15)
+                batcher.touch("g1")  # 别人插话
+                await asyncio.sleep(0.15)
+                self.assertEqual(flushed, [], "插话后要重新计时")
+                await asyncio.sleep(0.6)
+            finally:
+                batcher.stop()
+
+        asyncio.run(scenario())
+        self.assertEqual(flushed, ["g1"])
+
+    def test_flush_failure_does_not_leak(self):
+        calls: list[int] = []
+
+        async def flush(key, items):
+            calls.append(len(items))
+            raise RuntimeError("boom")
+
+        async def scenario():
+            batcher = QuietBatcher(0.1, flush)
+            try:
+                batcher.add("g1", Pending("我", "一", "m1"))
+                await asyncio.sleep(0.5)
+            finally:
+                batcher.stop()
+
+        asyncio.run(scenario())
+        self.assertEqual(calls, [1])
+
+
+class ChunkTests(unittest.TestCase):
+    def test_chunks_capped_for_one_passive_message(self):
+        parts = _chunks("字" * 5000, 1000)
+        self.assertEqual(len(parts), C2C_MAX_CHUNKS)
+        self.assertTrue(parts[-1].endswith("先说到这）"))
+
+    def test_empty_still_replies(self):
+        self.assertEqual(_chunks("", 100), ["（空回复）"])
+
+
+if __name__ == "__main__":
+    unittest.main()

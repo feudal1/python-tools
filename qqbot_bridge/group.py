@@ -2,6 +2,8 @@
 
 用户原话：「我的 ai 陪玩要能接到 767062338 我的群消息，群消息就我发的百分百回复，
 别人发的 @ai 或者我才回复。」
+2026-12-14 又补了一条：「不要每句话都回复，要等 5 分钟不说话了，上下文一起读一下再一起回复。」
+所以现在消息先攒进 ``QuietBatcher``（默认安静 300 秒），整批一起交给陪玩 AI，只回一条。
 
 官方机器人在群里默认只推 @机器人 的消息；群主把「机器人可获取的群聊消息范围」设为
 「获取群内全部消息」后，网关会改推 ``GROUP_MESSAGE_CREATE``（全量），本模块两种事件
@@ -10,6 +12,7 @@
 判定规则（用户 2026-12-13 定）：
 - 发消息的是群主（本机用户自己，``member_role == "owner"``）→ 每条都回；
 - 别人发的 → 只有 @机器人（is_you）或 @群主 才回，其余只进上下文、不回。
+（「每条都回」= 每条都进待回的那一批，攒够了再一起回。）
 
 botpy 1.2.1 没有 ``GROUP_MESSAGE_CREATE`` 的解析器，靠 ``install_group_parsers()``
 把两种群事件都改成原样把网关 payload 交给 ``on_group_raw``，字段（member_role、
@@ -30,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .batch import Pending, QuietBatcher
 from .config import Settings
 
 LOG = logging.getLogger("qqbot_bridge")
@@ -176,6 +180,11 @@ class GroupBridge:
         self.group_openid = settings.qq_group_id
         self.owner_ids: set[str] = set(settings.qq_group_owner_openids)
         self._state_path = Path(settings.qq_group_state)
+        self._batcher = QuietBatcher(
+            settings.qq_batch_quiet,
+            self._flush_batch,
+            max_wait=settings.qq_batch_max_wait,
+        )
         self._load_state()
 
     # ---- 学到的群 / 群主 openid 落盘（重启后「@我」也认得）----
@@ -239,58 +248,109 @@ class GroupBridge:
         ok, reason = should_reply(ev, self.owner_ids)
         if reason == "owner":
             self._save_state()
-        # 群里所有人的话都进上下文（重启不保留），别人闲聊时 AI 也看得懂
-        if text:
-            self._recent.append(f"{ev.nickname}：{text[:160]}")
+        key = ev.group_openid or self.group_openid or "group"
         if not ok:
+            # 群里所有人的话都进上下文（重启不保留），别人闲聊时 AI 也看得懂；
+            # 攒着的那批也顺延，等大家说完再回
+            if text:
+                self._recent.append(f"{ev.nickname}：{text[:160]}")
+            self._batcher.touch(key)
             LOG.info("群消息不进回复（%s）：%s", reason, (text or "（非文本）")[:60])
             return
 
-        async with self._lock:
-            reply = await self._answer(ev, text, reason)
-            if not reply:
-                return
-            chunks = split_chunks(reply, min(self.settings.qq_chunk_size, 900))
-            for idx, chunk in enumerate(chunks, start=1):
-                try:
-                    await self._send(ev.group_openid, ev.msg_id, chunk, idx)
-                except Exception as exc:  # noqa: BLE001 - 回复失败只记日志
-                    LOG.warning("群回复发送失败（第 %d 段）：%s", idx, exc)
-                    break
-            if text:
-                self._recent.append(f"玛丽：{reply[:160]}")
-            LOG.info("群消息已回（%s/共 %d 段）：%s", reason, len(chunks), reply[:60])
-
-    async def _answer(self, ev: GroupEvent, text: str, reason: str) -> str:
-        images: list[str] = []
+        item = Pending(
+            who=ev.nickname,
+            text=text,
+            msg_id=ev.msg_id,
+            extra={"reason": reason, "voice": ev.has_voice()},
+        )
         if self.settings.qq_group_images:
-            for url in ev.image_urls():
-                raw = await asyncio.to_thread(self._download_image, url)
-                if raw:
-                    images.append(base64.b64encode(raw).decode("ascii"))
-        prompt = self._build_prompt(ev, text, reason)
-        reply = await asyncio.to_thread(self._ask_buddy, prompt, images)
+            item.extra["images"] = await self._fetch_images(ev)
+        if not self._batcher.enabled:
+            await self._reply_batch(key, [item])
+            return
+        n = self._batcher.add(key, item)
+        LOG.info("群消息先攒着（这批第 %d 条），安静 %d 秒后再一起回：%s",
+                 n, int(self._batcher.quiet), (text or "（非文本）")[:60])
+
+    async def _fetch_images(self, ev: GroupEvent) -> list[str]:
+        images: list[str] = []
+        for url in ev.image_urls():
+            raw = await asyncio.to_thread(self._download_image, url)
+            if raw:
+                images.append(base64.b64encode(raw).decode("ascii"))
+        return images
+
+    # ---- 攒够一批后一次性回复 ----
+    async def _flush_batch(self, group_openid: str, items: list[Pending]) -> None:
+        await self._reply_batch(group_openid, items)
+
+    async def _reply_batch(self, group_openid: str, items: list[Pending]) -> None:
+        if not items:
+            return
+        lines = self._batch_lines(items)
+        async with self._lock:
+            reply = await self._answer(items)
+        if not reply:
+            return
+        chunks = split_chunks(reply, min(self.settings.qq_chunk_size, 900))
+        # 锚在这批最新那条的 msg_id 上（被动回复 60 分钟内有效，攒多久都来得及）
+        anchor = items[-1].msg_id
+        for idx, chunk in enumerate(chunks, start=1):
+            try:
+                await self._send(group_openid, anchor, chunk, idx)
+            except Exception as exc:  # noqa: BLE001 - 回复失败只记日志
+                LOG.warning("群回复发送失败（第 %d 段）：%s", idx, exc)
+                break
+        self._recent.extend(lines)
+        self._recent.append(f"玛丽：{reply[:160]}")
+        people = {it.who for it in items}
+        LOG.info("群消息已回（攒了 %d 条/共 %d 段，%s）：%s",
+                 len(items), len(chunks), "、".join(sorted(people)), reply[:60])
+
+    async def _answer(self, items: list[Pending]) -> str:
+        images: list[str] = []
+        for it in items:
+            images.extend(it.extra.get("images") or [])
+        prompt = self._build_prompt(items)
+        reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:])
         if reply:
             return reply
         reply = await asyncio.to_thread(self._ask_plain, prompt)
         return reply or "（玛丽这边脑子还没连上，等一下下再跟我说）"
 
-    def _build_prompt(self, ev: GroupEvent, text: str, reason: str) -> str:
+    def _batch_lines(self, items: list[Pending]) -> list[str]:
+        lines: list[str] = []
+        for it in items:
+            text = (it.text or "").strip() or "（发了一张图/表情，没配字）"
+            lines.append(f"{it.who}：{text[:200]}")
+            if it.extra.get("voice"):
+                lines.append("（这条是语音消息，你这边听不到声音）")
+        return lines
+
+    def _build_prompt(self, items: list[Pending]) -> str:
         lines: list[str] = []
         if self._recent:
             lines.append("【群聊最近的发言】")
             lines.extend(self._recent)
-        lines.append(f"【现在「{ev.nickname}」说】")
-        lines.append(text or "（发了一张图/表情，没配字）")
-        if ev.has_voice():
-            lines.append("（这条是语音消息，你这边听不到声音）")
+        if len(items) > 1:
+            lines.append("【刚刚这一串（大家都说完了，你一直没插话）】")
+        else:
+            lines.append("【现在说的】")
+        lines.extend(self._batch_lines(items))
         lines.append("")
+        if len(items) > 1:
+            lines.append(
+                "（这几条是连着说的，你先把整段连起来读懂，再合并成一条自然地接话："
+                "别一句一句回，别把每句都复述一遍，不要重复你已经说过的话，两三句以内）"
+            )
+        reason = str(items[-1].extra.get("reason") or "")
         if reason == "owner":
             lines.append("（这是群主、也就是我本人说的，直接自然地接话）")
+        elif reason == "at_owner":
+            lines.append("（群里有人 @ 了群主，你替群主接一句）")
         elif reason == "at_bot":
             lines.append("（群里有人 @ 了你，回他一句）")
-        else:
-            lines.append("（群里有人 @ 了群主，你替群主接一句）")
         return "\n".join(lines)
 
     # ---- 下游：陪玩 AI（带人设+记忆），连不上退回工作助手 plainCompletion ----
