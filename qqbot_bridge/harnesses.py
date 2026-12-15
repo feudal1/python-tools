@@ -26,13 +26,17 @@ def _clean_output(value: bytes | None, limit: int = 7000) -> str:
     return text
 
 
-def _prompt(user_text: str, screenshot: Path) -> str:
+def _prompt(user_text: str, screenshot: Path | None) -> str:
+    has_shot = screenshot is not None
     return (
-        "你是 QQ 远程助手。用户通过 QQ 发来下面这句话；附件是当前桌面截图。\n"
-        "请结合截图和当前工作区回答，先给结论，再给最少必要的操作建议。\n"
+        "你是 QQ 远程助手。用户通过 QQ 发来下面这句话；"
+        + ("附件是当前桌面截图。\n" if has_shot else "这轮没有截图。\n")
+        + "请结合"
+        + ("截图和" if has_shot else "")
+        + "当前工作区回答，先给结论，再给最少必要的操作建议。\n"
         "默认只分析和规划，不要修改文件、删除数据或启动外部服务；只有用户明确要求执行时才说明需要执行的步骤。\n\n"
-        f"【用户消息】\n{user_text}\n\n"
-        f"【截图文件】\n{screenshot}"
+        f"【用户消息】\n{user_text}"
+        + (f"\n\n【截图文件】\n{screenshot}" if has_shot else "")
     )
 
 
@@ -61,7 +65,7 @@ async def _run(argv: list[str], *, cwd: Path, timeout: float) -> HarnessResult:
     return HarnessResult(label, True, text or "（没有文本输出）")
 
 
-async def run_glm(settings: Settings, user_text: str, screenshot: Path) -> HarnessResult:
+async def run_glm(settings: Settings, user_text: str, screenshot: Path | None) -> HarnessResult:
     if not settings.glm_cli.is_file():
         return HarnessResult("glm", False, f"找不到 ZCode/GLM CLI：{settings.glm_cli}")
     mode = settings.glm_mode if settings.allow_edit else "plan"
@@ -70,36 +74,37 @@ async def run_glm(settings: Settings, user_text: str, screenshot: Path) -> Harne
         str(settings.glm_cli),
         "--prompt",
         _prompt(user_text, screenshot),
-        "--attach",
-        str(screenshot),
+    ]
+    if screenshot is not None:
+        argv.extend(["--attach", str(screenshot)])
+    argv.extend([
         "--cwd",
         str(settings.glm_cwd),
         "--mode",
         mode,
         "--no-color",
-    ]
+    ])
     result = await _run(argv, cwd=settings.glm_cwd, timeout=settings.glm_timeout)
     return HarnessResult("glm", result.ok, result.text)
 
 
-async def run_codex(settings: Settings, user_text: str, screenshot: Path) -> HarnessResult:
-    argv = [
-        settings.codex_cli,
-        "exec",
-        "--image",
-        str(screenshot),
+async def run_codex(settings: Settings, user_text: str, screenshot: Path | None) -> HarnessResult:
+    argv = [settings.codex_cli, "exec"]
+    if screenshot is not None:
+        argv.extend(["--image", str(screenshot)])
+    argv.extend([
         "--cd",
         str(settings.codex_cwd),
         "--ephemeral",
         "--sandbox",
         settings.codex_sandbox,
         _prompt(user_text, screenshot),
-    ]
+    ])
     result = await _run(argv, cwd=settings.codex_cwd, timeout=settings.codex_timeout)
     return HarnessResult("codex", result.ok, result.text)
 
 
-async def run_cursor(settings: Settings, user_text: str, screenshot: Path) -> HarnessResult:
+async def run_cursor(settings: Settings, user_text: str, screenshot: Path | None) -> HarnessResult:
     cli = settings.cursor_cli
     executable = cli if Path(cli).is_file() else shutil.which(cli)
     if not executable:
@@ -120,13 +125,14 @@ async def run_cursor(settings: Settings, user_text: str, screenshot: Path) -> Ha
     return HarnessResult("cursor", result.ok, result.text)
 
 
-async def run_buddy(settings: Settings, user_text: str, screenshot: Path) -> HarnessResult:
-    """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图。"""
+async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None) -> HarnessResult:
+    """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图（截不到图就纯文本）。"""
     payload: dict = {"text": user_text, "source": "qq"}
-    try:
-        payload["images"] = [base64.b64encode(screenshot.read_bytes()).decode("ascii")]
-    except Exception:
-        pass
+    if screenshot is not None:
+        try:
+            payload["images"] = [base64.b64encode(screenshot.read_bytes()).decode("ascii")]
+        except Exception:
+            pass
 
     def _post() -> dict:
         req = urllib.request.Request(
@@ -146,7 +152,7 @@ async def run_buddy(settings: Settings, user_text: str, screenshot: Path) -> Har
     return HarnessResult("buddy", True, str(result.get("reply") or "（空回复）"))
 
 
-async def dispatch(settings: Settings, user_text: str, screenshot: Path) -> list[HarnessResult]:
+async def dispatch(settings: Settings, user_text: str, screenshot: Path | None) -> list[HarnessResult]:
     runners = {
         "buddy": run_buddy,
         "glm": run_glm,

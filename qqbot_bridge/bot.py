@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from .batch import Pending, QuietBatcher
+from .batch import Pending
 from .cloudlog import CloudLog, make_msg
 from .config import Settings
 from .group import GroupBridge, install_group_parsers
@@ -90,14 +90,9 @@ def run(settings: Settings) -> None:
         def __init__(self):
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
-            # 群消息：群主每条都回、别人 @机器人 或 @群主 才回（group.py）
+            # 群消息：群主每条都回、别人 @机器人 或 @群主 才回（group.py）；群消息攒 5 分钟再一起回
             self.group = GroupBridge(settings, self._send_group)
-            # 单聊也攒着：安静 5 分钟再一起回（2026-12-14 用户要求，别一句一句回）
-            self.c2c = QuietBatcher(
-                settings.qq_batch_quiet,
-                self._flush_c2c,
-                max_wait=settings.qq_batch_max_wait,
-            )
+            # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
 
         async def _send_group(self, group_openid: str, msg_id: str, content: str, seq: int) -> None:
             await self.api.post_group_message(
@@ -114,7 +109,7 @@ def run(settings: Settings) -> None:
                 LOG.exception("处理群消息失败")
 
         async def _flush_c2c(self, openid: str, items: list[Pending]) -> None:
-            """攒够一批单聊消息：截一次屏，把所有句一起交给陪玩，只回一条。"""
+            """即时处理单聊消息：截一次屏，把所有句一起交给陪玩，只回一条。"""
             texts = [it.text for it in items if it.text]
             if not texts:
                 return
@@ -130,15 +125,20 @@ def run(settings: Settings) -> None:
                 LOG.warning("单聊这批缺原消息，跳过回复（%d 条）", len(items))
                 return
             async with self.busy:
-                screenshot = new_screenshot_path(settings.screenshot_dir)
+                screenshot: Path | None = None
                 try:
+                    path = new_screenshot_path(settings.screenshot_dir)
                     await asyncio.to_thread(
                         capture_screen,
-                        screenshot,
+                        path,
                         max_width=settings.screenshot_max_width,
                         jpeg_quality=settings.screenshot_jpeg_quality,
                     )
+                    screenshot = path
                     LOG.info("已为本轮消息截取一次屏幕：%s", screenshot)
+                except Exception as exc:  # noqa: BLE001 - 截图失败不能挡住回复
+                    LOG.warning("单聊截图失败，这次不带截图继续处理：%s", exc)
+                try:
                     results = await asyncio.wait_for(
                         dispatch(settings, user_text, screenshot),
                         timeout=settings.qq_reply_timeout,
@@ -150,7 +150,7 @@ def run(settings: Settings) -> None:
                     LOG.exception("处理 QQ 消息失败")
                     reply = f"处理失败：{exc}"
                 await _reply_message(self, message, reply, settings.qq_chunk_size)
-            LOG.info("单聊已回（攒了 %d 条）：%s", len(texts), reply[:60])
+            LOG.info("单聊已回（%d 条）：%s", len(texts), reply[:60])
 
             if cloud.enabled:
                 items_to_push = [make_msg("user", text) for text in texts]
@@ -165,11 +165,11 @@ def run(settings: Settings) -> None:
             )
             if settings.qq_batch_quiet > 0:
                 LOG.info(
-                    "回复节奏：攒消息，安静 %d 秒后把这一串一起看、只回一条（QQBOT_BATCH_QUIET=0 可恢复每条都回）",
+                    "回复节奏：单聊即时回；群消息攒 %d 秒后把这一串一起看、只回一条（QQBOT_BATCH_QUIET=0 群消息也每条都回）",
                     int(settings.qq_batch_quiet),
                 )
             else:
-                LOG.info("回复节奏：每条消息都回（QQBOT_BATCH_QUIET=0）")
+                LOG.info("回复节奏：单聊、群消息都每条即时回（QQBOT_BATCH_QUIET=0）")
             if cloud.enabled:
                 LOG.info("聊天记录同步：%s（FTP 兜底 %s）", settings.cloud_url, settings.cloud_ftp_host)
                 try:
@@ -198,11 +198,7 @@ def run(settings: Settings) -> None:
                 msg_id=str(getattr(message, "id", "") or ""),
                 extra={"message": message},
             )
-            if not self.c2c.enabled:
-                await self._flush_c2c(author, [item])
-                return
-            n = self.c2c.add(author, item)
-            LOG.info("单聊消息先攒着（这批第 %d 条），安静 %d 秒后再一起回：%s",
-                     n, int(self.c2c.quiet), user_text[:60])
+            # 单聊不攒，收到就处理
+            await self._flush_c2c(author, [item])
 
     Listener().run(appid=settings.qq_appid, secret=settings.qq_secret)

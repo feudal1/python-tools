@@ -1,8 +1,10 @@
 import asyncio
 import unittest
+from pathlib import Path
 
 from qqbot_bridge.batch import Pending, QuietBatcher
 from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS
+from qqbot_bridge.harnesses import _prompt
 
 
 class QuietBatcherTests(unittest.TestCase):
@@ -74,6 +76,18 @@ class QuietBatcherTests(unittest.TestCase):
 
         asyncio.run(scenario())
         self.assertEqual(calls, [1])
+
+
+class PromptTests(unittest.TestCase):
+    def test_prompt_without_screenshot_says_so(self):
+        text = _prompt("在吗", None)
+        self.assertIn("这轮没有截图", text)
+        self.assertNotIn("【截图文件】", text)
+
+    def test_prompt_with_screenshot_attaches_path(self):
+        text = _prompt("在吗", Path("shot.jpg"))
+        self.assertIn("附件是当前桌面截图", text)
+        self.assertIn("【截图文件】\nshot.jpg", text)
 
 
 class ChunkTests(unittest.TestCase):
