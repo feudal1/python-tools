@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
 
 from .batch import Pending
 from .cloudlog import CloudLog, make_msg
 from .config import Settings
 from .group import GroupBridge, install_group_parsers
 from .harnesses import dispatch, format_reply
-from .screenshot import capture_screen, new_screenshot_path
 
 
 LOG = logging.getLogger("qqbot_bridge")
@@ -109,7 +107,7 @@ def run(settings: Settings) -> None:
                 LOG.exception("处理群消息失败")
 
         async def _flush_c2c(self, openid: str, items: list[Pending]) -> None:
-            """即时处理单聊消息：截一次屏，把所有句一起交给陪玩，只回一条。"""
+            """即时处理单聊消息：不截图，直接把文字交给陪玩，只回一条。"""
             texts = [it.text for it in items if it.text]
             if not texts:
                 return
@@ -125,22 +123,10 @@ def run(settings: Settings) -> None:
                 LOG.warning("单聊这批缺原消息，跳过回复（%d 条）", len(items))
                 return
             async with self.busy:
-                screenshot: Path | None = None
                 try:
-                    path = new_screenshot_path(settings.screenshot_dir)
-                    await asyncio.to_thread(
-                        capture_screen,
-                        path,
-                        max_width=settings.screenshot_max_width,
-                        jpeg_quality=settings.screenshot_jpeg_quality,
-                    )
-                    screenshot = path
-                    LOG.info("已为本轮消息截取一次屏幕：%s", screenshot)
-                except Exception as exc:  # noqa: BLE001 - 截图失败不能挡住回复
-                    LOG.warning("单聊截图失败，这次不带截图继续处理：%s", exc)
-                try:
+                    # QQ 私聊不强制截图（2026-12-15 用户要求）：只看文字，别为截图耗时间
                     results = await asyncio.wait_for(
-                        dispatch(settings, user_text, screenshot),
+                        dispatch(settings, user_text, None),
                         timeout=settings.qq_reply_timeout,
                     )
                     reply = format_reply(results)
