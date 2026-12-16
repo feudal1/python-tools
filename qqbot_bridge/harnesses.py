@@ -3,13 +3,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import shutil
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Settings
+
+LOG = logging.getLogger("qqbot_bridge")
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 @dataclass(frozen=True)
@@ -125,6 +130,53 @@ async def run_cursor(settings: Settings, user_text: str, screenshot: Path | None
     return HarnessResult("cursor", result.ok, result.text)
 
 
+def _buddy_health_url(settings: Settings) -> str:
+    base = str(settings.buddy_url or "").rstrip("/")
+    if base.endswith("/api/chat"):
+        return base[: -len("/api/chat")] + "/api/idle-cam"
+    return "http://127.0.0.1:8797/api/idle-cam"
+
+
+def _buddy_start_url(settings: Settings) -> str:
+    base = str(getattr(settings, "qq_plain_url", "") or "http://127.0.0.1:8787/api/chat").rstrip("/")
+    if base.endswith("/api/chat"):
+        return base[: -len("/api/chat")] + "/api/game-buddy/start"
+    return "http://127.0.0.1:8787/api/game-buddy/start"
+
+
+def _probe_url(url: str, timeout: float = 1.5) -> bool:
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with _OPENER.open(req, timeout=timeout) as resp:
+            return 200 <= int(getattr(resp, "status", 200)) < 400
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ensure_buddy_online_sync(settings: Settings) -> bool:
+    """game-buddy 会被游戏退出看守 quit；QQ 来消息时发现不在就请工作助手拉起。"""
+    health = _buddy_health_url(settings)
+    if _probe_url(health):
+        return True
+    start_url = _buddy_start_url(settings)
+    try:
+        req = urllib.request.Request(
+            start_url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        with _OPENER.open(req, timeout=15) as resp:
+            resp.read()
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("陪玩不在线，自动拉起失败（%s）：%s", start_url, exc)
+        return False
+    deadline = time.time() + 25
+    while time.time() < deadline:
+        time.sleep(0.5)
+        if _probe_url(health):
+            LOG.info("陪玩不在线，已通过工作助手自动拉起")
+            return True
+    LOG.warning("已请求拉起陪玩，但 25 秒内 8797 还没就绪")
+    return False
+
+
 async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
                     reply_ctx: dict | None = None) -> HarnessResult:
     """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图（截不到图就纯文本）。"""
@@ -146,9 +198,10 @@ async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
         with urllib.request.urlopen(req, timeout=settings.buddy_timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    await asyncio.to_thread(_ensure_buddy_online_sync, settings)
     try:
         result = await asyncio.to_thread(_post)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return HarnessResult("buddy", False, f"连不上陪玩接口（陪玩可能没在跑）：{exc}")
     if not result.get("ok"):
         return HarnessResult("buddy", False, str(result.get("error") or "陪玩回复为空"))

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from qqbot_bridge.batch import Pending, QuietBatcher
 from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS, _reply_message
-from qqbot_bridge.harnesses import _prompt
+from qqbot_bridge.harnesses import _prompt, _buddy_health_url, _buddy_start_url
 
 
 class QuietBatcherTests(unittest.TestCase):
@@ -99,6 +99,16 @@ class ChunkTests(unittest.TestCase):
 
     def test_empty_still_replies(self):
         self.assertEqual(_chunks("", 100), ["（空回复）"])
+
+
+class BuddyEnsureUrlTests(unittest.TestCase):
+    def test_health_and_start_urls_derive_from_settings(self):
+        settings = types.SimpleNamespace(
+            buddy_url="http://127.0.0.1:8797/api/chat",
+            qq_plain_url="http://127.0.0.1:8787/api/chat",
+        )
+        self.assertEqual(_buddy_health_url(settings), "http://127.0.0.1:8797/api/idle-cam")
+        self.assertEqual(_buddy_start_url(settings), "http://127.0.0.1:8787/api/game-buddy/start")
 
 
 class ReplySeqTests(unittest.TestCase):
