@@ -46,6 +46,8 @@ def doctor(settings: Settings) -> int:
         print(f"  回复节奏: 私聊每条即时回；群消息安静 {int(settings.qq_batch_quiet)} 秒后一起回一条")
     else:
         print("  回复节奏: 私聊、群消息都每条即时回（QQBOT_BATCH_QUIET=0）")
+    print(f"  私聊异步回传口: http://127.0.0.1:{settings.qq_push_port}/push"
+          "（game-buddy 的 qq_push_url 要一致）")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")

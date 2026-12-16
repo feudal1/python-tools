@@ -80,6 +80,7 @@ class Settings:
     qq_group_state: Path
     qq_batch_quiet: float
     qq_batch_max_wait: float
+    qq_push_port: int
     qq_plain_url: str
     qq_plain_provider: str
     qq_plain_config: str
@@ -148,6 +149,8 @@ class Settings:
             # 只用于群消息；单聊始终即时处理（2026-12-15 用户要求）
             qq_batch_quiet=max(0.0, _env_float("QQBOT_BATCH_QUIET", 300.0)),
             qq_batch_max_wait=max(0.0, _env_float("QQBOT_BATCH_MAX_WAIT", 0.0)),
+            # 异步任务结果回传口（只绑 127.0.0.1；game-buddy 的 qq_push_url 要一致）
+            qq_push_port=max(1024, min(65535, _env_int("QQBOT_PUSH_PORT", 8795))),
             qq_plain_url=_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat"),
             qq_plain_provider=_env("QQBOT_PLAIN_PROVIDER"),
             qq_plain_config=_env(

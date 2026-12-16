@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from .batch import Pending
 from .cloudlog import CloudLog, make_msg
@@ -33,15 +34,23 @@ def _author_openid(message) -> str:
     )
 
 
-async def _reply_message(listener, message, text: str, chunk_size: int) -> None:
+async def _reply_message(listener, message, text: str, chunk_size: int, *,
+                         seq_start: int = 1, max_parts: int = C2C_MAX_CHUNKS) -> None:
     """被动回复：同一 msg_id 递增 msg_seq，别把后面的段落成主动消息（主动消息有月额度）。"""
-    parts = _chunks(text, chunk_size)
-    for idx, part in enumerate(parts, start=1):
+    parts = _chunks(text, chunk_size, limit=max_parts)
+    msg_id = str(getattr(message, "id", "") or "")
+    last_seq = seq_start - 1
+    for idx, part in enumerate(parts, start=seq_start):
+        last_seq = idx
         try:
             await message.reply(content=part, msg_seq=str(idx))
         except Exception:  # noqa: BLE001 - 被动回复失败才退回主动消息
             LOG.exception("被动回复失败（第 %d 段），改用主动消息", idx)
             await listener.send(_author_openid(message), part)
+    if msg_id:
+        seq_map = getattr(listener, "_c2c_seq", None)
+        if isinstance(seq_map, dict):
+            seq_map[msg_id] = max(int(seq_map.get(msg_id, 0)), last_seq)
 
 
 def _cloud(settings: Settings) -> CloudLog:
@@ -91,6 +100,9 @@ def run(settings: Settings) -> None:
             # 群消息：群主每条都回、别人 @机器人 或 @群主 才回（group.py）；群消息攒 5 分钟再一起回
             self.group = GroupBridge(settings, self._send_group)
             # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
+            self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq
+            self._c2c_seen: dict[str, float] = {}  # msg_id 收到时间（被动回复 60 分钟窗口）
+            self._push_runner = None
 
         async def _send_group(self, group_openid: str, msg_id: str, content: str, seq: int) -> None:
             await self.api.post_group_message(
@@ -122,11 +134,13 @@ def run(settings: Settings) -> None:
             if message is None:
                 LOG.warning("单聊这批缺原消息，跳过回复（%d 条）", len(items))
                 return
+            msg_id = str(getattr(message, "id", "") or "")
+            reply_ctx = {"openid": openid, "msg_id": msg_id} if msg_id else {"openid": openid}
             async with self.busy:
                 try:
                     # QQ 私聊不强制截图（2026-12-15 用户要求）：只看文字，别为截图耗时间
                     results = await asyncio.wait_for(
-                        dispatch(settings, user_text, None),
+                        dispatch(settings, user_text, None, reply_ctx=reply_ctx),
                         timeout=settings.qq_reply_timeout,
                     )
                     reply = format_reply(results)
@@ -142,6 +156,77 @@ def run(settings: Settings) -> None:
                 items_to_push = [make_msg("user", text) for text in texts]
                 items_to_push.append(make_msg("assistant", reply))
                 await asyncio.to_thread(_push_cloud, cloud, items_to_push)
+
+        async def _start_push_server(self) -> None:
+            """起本地回传口：game-buddy 异步任务做完后把结果推回这里。"""
+            if self._push_runner is not None:
+                return
+            from aiohttp import web
+
+            app = web.Application()
+            app.router.add_post("/push", self._handle_push)
+            runner = web.AppRunner(app, access_log=None)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", settings.qq_push_port)
+            try:
+                await site.start()
+            except OSError as exc:
+                await runner.cleanup()
+                LOG.error("QQ 私聊回传口启动失败（端口 %s）：%s", settings.qq_push_port, exc)
+                return
+            self._push_runner = runner
+            LOG.info("QQ 私聊回传口已启动：http://127.0.0.1:%d/push", settings.qq_push_port)
+
+        async def _handle_push(self, request):
+            from aiohttp import web
+
+            try:
+                data = await request.json()
+            except Exception:  # noqa: BLE001
+                return web.json_response({"ok": False, "error": "bad json"}, status=400)
+            if not isinstance(data, dict):
+                return web.json_response({"ok": False, "error": "bad body"}, status=400)
+            openid = str(data.get("openid") or "").strip()
+            msg_id = str(data.get("msg_id") or "").strip()
+            text = str(data.get("text") or "").strip()
+            if not openid or not text:
+                return web.json_response(
+                    {"ok": False, "error": "openid/text required"}, status=400)
+            try:
+                result = await self._push_c2c(openid, msg_id, text)
+            except Exception as exc:  # noqa: BLE001
+                LOG.exception("QQ 异步回传失败")
+                return web.json_response({"ok": False, "error": str(exc)}, status=500)
+            return web.json_response(result)
+
+        async def _push_c2c(self, openid: str, msg_id: str, text: str) -> dict:
+            """异步任务结果回传：优先用原消息的被动回复额度，用完/过期才发主动消息。"""
+            if settings.qq_allowed_openid and openid != settings.qq_allowed_openid:
+                raise RuntimeError("openid 不在白名单")
+            async with self.busy:
+                if msg_id:
+                    seen = float(self._c2c_seen.get(msg_id, 0.0))
+                    used = int(self._c2c_seq.get(msg_id, 0))
+                    remaining = max(0, C2C_MAX_CHUNKS - used)
+                    fresh = not seen or (time.time() - seen) < 55 * 60
+                    if remaining > 0 and fresh:
+                        parts = _chunks(text, settings.qq_chunk_size, limit=remaining)
+                        last = used
+                        for idx, part in enumerate(parts, start=used + 1):
+                            await self.api.post_c2c_message(
+                                openid=openid, content=part,
+                                msg_id=msg_id, msg_seq=str(idx))
+                            last = idx
+                        self._c2c_seq[msg_id] = last
+                        LOG.info("QQ 回传（被动回复 %d 段，msg_seq %d..%d）",
+                                 len(parts), used + 1, last)
+                        return {"ok": True, "passive": True, "parts": len(parts)}
+                    LOG.warning("QQ 被动回复额度/窗口用完，改发主动消息（msg_id=%s）", msg_id)
+                # 主动消息有月额度，只发一段
+                part = _chunks(text, settings.qq_chunk_size, limit=1)[0]
+                await self.api.post_c2c_message(openid=openid, content=part)
+                LOG.info("QQ 回传（主动消息）：%s", part[:60])
+                return {"ok": True, "passive": False, "parts": 1}
 
         async def on_ready(self):
             LOG.info("QQ C2C 监听已启动；等待用户 %s 发消息", settings.qq_allowed_openid or "（未限制）")
@@ -166,6 +251,7 @@ def run(settings: Settings) -> None:
                     LOG.warning("云端暂时读不到（不影响聊天）：%s", exc)
             else:
                 LOG.info("未配置云端同步（QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY）")
+            await self._start_push_server()
 
         async def on_c2c_message_create(self, message: C2CMessage):
             author = _author_openid(message)
@@ -178,10 +264,19 @@ def run(settings: Settings) -> None:
             if not user_text:
                 return
 
+            msg_id = str(getattr(message, "id", "") or "")
+            if msg_id and msg_id not in self._c2c_seen:
+                self._c2c_seen[msg_id] = time.time()
+                self._c2c_seq.pop(msg_id, None)
+                if len(self._c2c_seen) > 200:  # 只留两小时内的，别无限涨
+                    cutoff = time.time() - 7200
+                    self._c2c_seen = {k: v for k, v in self._c2c_seen.items() if v >= cutoff}
+                    self._c2c_seq = {k: v for k, v in self._c2c_seq.items()
+                                     if k in self._c2c_seen}
             item = Pending(
                 who="先生",
                 text=user_text,
-                msg_id=str(getattr(message, "id", "") or ""),
+                msg_id=msg_id,
                 extra={"message": message},
             )
             # 单聊不攒，收到就处理

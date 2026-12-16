@@ -1,9 +1,10 @@
 import asyncio
+import types
 import unittest
 from pathlib import Path
 
 from qqbot_bridge.batch import Pending, QuietBatcher
-from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS
+from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS, _reply_message
 from qqbot_bridge.harnesses import _prompt
 
 
@@ -98,6 +99,38 @@ class ChunkTests(unittest.TestCase):
 
     def test_empty_still_replies(self):
         self.assertEqual(_chunks("", 100), ["（空回复）"])
+
+
+class ReplySeqTests(unittest.TestCase):
+    def test_reply_tracks_used_msg_seq_for_async_push(self):
+        class Message:
+            id = "m1"
+
+            def __init__(self):
+                self.author = types.SimpleNamespace(user_openid="u1")
+                self.sent = []
+
+            async def reply(self, content, msg_seq=None):
+                self.sent.append((content, msg_seq))
+
+        class Listener:
+            _c2c_seq = {}
+
+            async def send(self, *args):
+                pass
+
+        listener = Listener()
+        msg = Message()
+
+        async def scenario():
+            await _reply_message(listener, msg, "x" * 250, 100)
+            self.assertEqual(len(msg.sent), 3)
+            self.assertEqual(listener._c2c_seq["m1"], 3)
+            # 异步结果回传从 4 开始（同一 msg_id 最多 4 次被动回复）
+            await _reply_message(listener, msg, "补充", 100, seq_start=4, max_parts=1)
+            self.assertEqual(listener._c2c_seq["m1"], 4)
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":

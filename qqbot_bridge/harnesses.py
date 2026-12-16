@@ -125,9 +125,12 @@ async def run_cursor(settings: Settings, user_text: str, screenshot: Path | None
     return HarnessResult("cursor", result.ok, result.text)
 
 
-async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None) -> HarnessResult:
+async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
+                    reply_ctx: dict | None = None) -> HarnessResult:
     """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图（截不到图就纯文本）。"""
     payload: dict = {"text": user_text, "source": "qq"}
+    if reply_ctx:
+        payload["reply_ctx"] = reply_ctx
     if screenshot is not None:
         try:
             payload["images"] = [base64.b64encode(screenshot.read_bytes()).decode("ascii")]
@@ -152,7 +155,8 @@ async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None)
     return HarnessResult("buddy", True, str(result.get("reply") or "（空回复）"))
 
 
-async def dispatch(settings: Settings, user_text: str, screenshot: Path | None) -> list[HarnessResult]:
+async def dispatch(settings: Settings, user_text: str, screenshot: Path | None,
+                   reply_ctx: dict | None = None) -> list[HarnessResult]:
     runners = {
         "buddy": run_buddy,
         "glm": run_glm,
@@ -162,9 +166,13 @@ async def dispatch(settings: Settings, user_text: str, screenshot: Path | None) 
     selected = [name for name in settings.harnesses if name in runners]
     if not selected:
         return [HarnessResult("dispatcher", False, "QQBOT_HARNESSES 没有可用后端")]
-    results = await asyncio.gather(
-        *(runners[name](settings, user_text, screenshot) for name in selected)
-    )
+
+    async def _call(name: str) -> HarnessResult:
+        if name == "buddy":
+            return await run_buddy(settings, user_text, screenshot, reply_ctx)
+        return await runners[name](settings, user_text, screenshot)
+
+    results = await asyncio.gather(*(_call(name) for name in selected))
     return list(results)
 
 
