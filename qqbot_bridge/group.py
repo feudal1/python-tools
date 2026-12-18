@@ -10,10 +10,11 @@
 「获取群内全部消息」后，网关会改推 ``GROUP_MESSAGE_CREATE``（全量），本模块两种事件
 都接。回复走被动回复（带原消息 msg_id），不占主动消息额度。
 
-判定规则（用户 2026-12-13 定）：
-- 发消息的是群主（本机用户自己，``member_role == "owner"``）→ 每条都回；
-- 别人发的 → 只有 @机器人（is_you）或 @群主 才回，其余只进上下文、不回。
-（「每条都回」= 每条都进待回的那一批，攒够了再一起回。）
+判定规则（2026-12-18 用户改）：
+- 群里任何人说话都回（不再要求群主先开口，也不再要求 @机器人/@群主）；
+- 机器人自己的消息不回、也不进上下文；
+- 仍按安静窗口攒批，安静后整批只回一条。
+（2026-12-13 原规则：群主每条都回，别人 @机器人/@群主 才回。）
 
 botpy 1.2.1 没有 ``GROUP_MESSAGE_CREATE`` 的解析器，靠 ``install_group_parsers()``
 把两种群事件都改成原样把网关 payload 交给 ``on_group_raw``，字段（member_role、
@@ -113,7 +114,7 @@ def plain_text(ev: GroupEvent) -> str:
 
 
 def should_reply(ev: GroupEvent, owner_ids: set[str]) -> tuple[bool, str]:
-    """用户 2026-12-13 定的规则：群主每条都回，别人 @机器人/@群主 才回。"""
+    """2026-12-18 用户改：群里任何人说话都回（不再等群主先开口）。"""
     if ev.author_bot:
         return False, "bot"
     if ev.role == ROLE_OWNER:
@@ -122,7 +123,7 @@ def should_reply(ev: GroupEvent, owner_ids: set[str]) -> tuple[bool, str]:
         return True, "at_bot"
     if ev.mentions_owner(owner_ids):
         return True, "at_owner"
-    return False, "ignored"
+    return True, "member"
 
 
 def parse_event(payload: dict) -> GroupEvent | None:
@@ -237,7 +238,7 @@ class GroupBridge:
                      ev.group_openid, self._state_path)
         if ev.role == ROLE_OWNER and ev.member_openid and ev.member_openid not in self.owner_ids:
             self.owner_ids.add(ev.member_openid)
-            LOG.info("记下群主 openid=%s（别人 @群主 才回）", ev.member_openid)
+            LOG.info("记下群主 openid=%s（@群主 时认得出是谁）", ev.member_openid)
 
         text = plain_text(ev)
         if not text and not ev.attachments:
@@ -247,12 +248,13 @@ class GroupBridge:
             return
 
         ok, reason = should_reply(ev, self.owner_ids)
+        if reason == "bot":
+            return  # 自己的消息不回，也别把攒批窗口一直顺延
         if reason == "owner":
             self._save_state()
         key = ev.group_openid or self.group_openid or "group"
         if not ok:
-            # 群里所有人的话都进上下文（重启不保留），别人闲聊时 AI 也看得懂；
-            # 攒着的那批也顺延，等大家说完再回
+            # 仅保留给以后再加过滤条件用：只进上下文，攒着的那批也顺延
             if text:
                 self._recent.append(f"{ev.nickname}：{text[:160]}")
             self._batcher.touch(key)
@@ -352,6 +354,8 @@ class GroupBridge:
             lines.append("（群里有人 @ 了群主，你替群主接一句）")
         elif reason == "at_bot":
             lines.append("（群里有人 @ 了你，回他一句）")
+        elif reason == "member":
+            lines.append("（群里有人说话，自然地接一句）")
         return "\n".join(lines)
 
     # ---- 下游：陪玩 AI（带人设+记忆），连不上退回工作助手 plainCompletion ----

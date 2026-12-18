@@ -97,7 +97,7 @@ def run(settings: Settings) -> None:
         def __init__(self):
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
-            # 群消息：群主每条都回、别人 @机器人 或 @群主 才回（group.py）；群消息攒 5 分钟再一起回
+            # 群消息：任何人说话都回（group.py，2026-12-18）；群消息攒 5 分钟再一起回
             self.group = GroupBridge(settings, self._send_group)
             # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
             self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq
@@ -231,7 +231,7 @@ def run(settings: Settings) -> None:
         async def on_ready(self):
             LOG.info("QQ C2C 监听已启动；等待用户 %s 发消息", settings.qq_allowed_openid or "（未限制）")
             LOG.info(
-                "QQ 群监听已启用：%s（群主每条都收，别人 @机器人/@群主 才收）",
+                "QQ 群监听已启用：%s（群里任何人说话都收）",
                 ("锁定 " + settings.qq_group_id) if settings.qq_group_id else "首次收到群消息时自动锁定",
             )
             if settings.qq_batch_quiet > 0:

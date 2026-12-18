@@ -62,9 +62,10 @@ class ParseTests(unittest.TestCase):
         self.assertIsNotNone(ev)
         self.assertEqual(should_reply(ev, set()), (True, "owner"))
 
-    def test_other_member_needs_mentions(self):
+    def test_any_member_speaking_triggers_reply(self):
+        # 2026-12-18：任何人说话都回，不用等群主先开口，也不用 @
         ev = parse_event(payload(content="随便聊聊"))
-        self.assertEqual(should_reply(ev, {OWNER}), (False, "ignored"))
+        self.assertEqual(should_reply(ev, {OWNER}), (True, "member"))
 
         at_bot = payload(mentions=[{"member_openid": BOT, "is_you": True}])
         self.assertEqual(should_reply(parse_event(at_bot), {OWNER}), (True, "at_bot"))
@@ -76,12 +77,12 @@ class ParseTests(unittest.TestCase):
         at_owner_role = payload(mentions=[{"member_openid": "WHATEVER", "member_role": "owner"}])
         self.assertEqual(should_reply(parse_event(at_owner_role), set()), (True, "at_owner"))
 
-        # @全体成员 不算 @群主
+        # @全体成员 也只是普通成员消息，仍然回
         at_all = payload(mentions=[{"member_openid": "WHATEVER", "scope": "all"}])
-        self.assertEqual(should_reply(parse_event(at_all), set()), (False, "ignored"))
+        self.assertEqual(should_reply(parse_event(at_all), set()), (True, "member"))
 
-        # @ 了群主但还没学到群主 openid：先不回，别乱插话
-        self.assertEqual(should_reply(parse_event(at_owner), set()), (False, "ignored"))
+        # @ 了群主但还没学到群主 openid：也按普通成员消息回
+        self.assertEqual(should_reply(parse_event(at_owner), set()), (True, "member"))
 
     def test_at_event_counts_as_at_bot(self):
         ev = parse_event(payload(event="GROUP_AT_MESSAGE_CREATE", content="<@BOTOPENID000> 在吗"))
@@ -130,20 +131,20 @@ class BridgeTests(unittest.TestCase):
             bridge._send = send
             bridge._ask_buddy = lambda prompt, images: "在的在的～"
 
-            # 别人闲聊：不回，但进上下文
+            # 别人闲聊也回（任何人说话都能触发），并锁定群 openid
             asyncio.run(bridge.on_event(payload(mid="m1", content="今天好热")))
-            self.assertEqual(sent, [])
-            self.assertTrue(any("今天好热" in line for line in bridge._recent))
-
-            # 群主说话：每条都回，并记下群主 openid / 群 openid
-            asyncio.run(bridge.on_event(payload(mid="m2", role="owner", member=OWNER,
-                                               content="玛丽在吗")))
             self.assertEqual(len(sent), 1)
             self.assertEqual(sent[0][0], GROUP)
-            self.assertEqual(sent[0][1], "m2")
+            self.assertEqual(sent[0][1], "m1")
             self.assertEqual(sent[0][3], 1)
-            self.assertIn(OWNER, bridge.owner_ids)
             self.assertEqual(bridge.group_openid, GROUP)
+
+            # 群主说话也回，并记下群主 openid
+            asyncio.run(bridge.on_event(payload(mid="m2", role="owner", member=OWNER,
+                                               content="玛丽在吗")))
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(sent[1][1], "m2")
+            self.assertIn(OWNER, bridge.owner_ids)
 
             state = json.loads((Path(tmp) / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["group_openid"], GROUP)
@@ -152,17 +153,17 @@ class BridgeTests(unittest.TestCase):
             # 同一 msg_id 重复推送只回一次
             asyncio.run(bridge.on_event(payload(mid="m2", role="owner", member=OWNER,
                                                content="玛丽在吗")))
-            self.assertEqual(len(sent), 1)
+            self.assertEqual(len(sent), 2)
 
             # 学到的群主被 @ 也会回
             asyncio.run(bridge.on_event(payload(mid="m3",
                                                mentions=[{"member_openid": OWNER}])))
-            self.assertEqual(len(sent), 2)
+            self.assertEqual(len(sent), 3)
 
             # 别的群一律不理
             asyncio.run(bridge.on_event(payload(mid="m4", role="owner", member=OWNER,
                                                group="OTHERGROUP")))
-            self.assertEqual(len(sent), 2)
+            self.assertEqual(len(sent), 3)
 
     def test_long_reply_is_chunked_with_rising_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
