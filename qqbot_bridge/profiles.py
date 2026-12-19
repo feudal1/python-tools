@@ -27,8 +27,9 @@ MAX_MESSAGES = 400
 MAX_CHARS = 12000
 MAX_LINE_CHARS = 240
 MAX_PROFILES_IN_PROMPT = 20
-SUMMARY_MAX_CHARS = 200
+SUMMARY_MAX_CHARS = 360
 FAIL_RETRY_SEC = 600
+OPENID_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
 
 PROFILE_SYSTEM = (
     "你在维护一个 QQ 群成员的人物画像库，供陪玩 AI 在群里聊天时参考。"
@@ -246,6 +247,27 @@ class ProfileBook:
                 latest_nick[oid] = str(row.get("nickname") or "").strip()
                 latest_role[oid] = str(row.get("role") or "").strip()
 
+        # 手动写的画像（key 不是 openid）按昵称并到真实 openid 上，保留 hand-written 内容
+        for oid in order:
+            nick = latest_nick.get(oid) or ""
+            if not nick:
+                continue
+            manual_key = next((
+                key for key, entry in members.items()
+                if key != oid
+                and entry.get("pinned")
+                and entry.get("key_type") == "manual"
+                and str(entry.get("nickname") or "") == nick
+            ), None)
+            if not manual_key:
+                continue
+            manual = members.pop(manual_key)
+            entry = {**(members.get(oid) or {}), **manual}
+            entry["nickname"] = nick
+            entry["key_type"] = "openid"
+            members[oid] = entry
+            LOG.info("群成员画像已按昵称关联到 openid：%s", nick)
+
         lines: list[str] = ["【群成员（这次有发言的）】"]
         for oid in order:
             old = str((members.get(oid) or {}).get("summary") or "").strip()
@@ -279,12 +301,13 @@ class ProfileBook:
 
         for oid in order:
             entry = members.get(oid) or {}
+            entry.setdefault("key_type", "openid")
             entry["nickname"] = latest_nick.get(oid) or entry.get("nickname") or ""
             entry["role"] = latest_role.get(oid) or entry.get("role") or ""
             entry["lastSeen"] = max(float(entry.get("lastSeen") or 0), latest_ts.get(oid, 0))
             entry["messageCount"] = int(entry.get("messageCount") or 0) + counts.get(oid, 0)
             summary = parsed.get(labels[oid])
-            if summary:
+            if summary and not entry.get("pinned"):
                 entry["summary"] = summary
                 entry["summaryUpdatedAt"] = today
             members[oid] = entry
@@ -298,6 +321,43 @@ class ProfileBook:
             self._save_locked()
         LOG.info("群成员画像已更新：%d 人，%d 条消息", len(order), len(messages))
         return True
+
+    # ---------------- 手写/手动覆盖 ----------------
+
+    def set_manual(
+        self, key: str, nickname: str, summary: str, role: str = "",
+        *, source: str = "", pinned: bool = True,
+    ) -> None:
+        """写入一条手动画像（例如从 B 站主页查来的），自动更新不会覆盖 summary。
+
+        ``key`` 优先用真实 openid；不知道 openid 时可以先用 ``bilibili:<uid>`` 这类
+        临时 key，之后同名群成员一说话会在 update() 里按昵称关联到真实 openid。
+        """
+        key = str(key or "").strip()
+        summary = str(summary or "").strip()
+        if not key or not summary:
+            return
+        with self._lock:
+            members = self._data.get("members")
+            if not isinstance(members, dict):
+                members = {}
+                self._data["members"] = members
+            entry = members.get(key) or {}
+            entry["nickname"] = str(nickname or entry.get("nickname") or "").strip()
+            if role:
+                entry["role"] = str(role)
+            entry["summary"] = summary[:SUMMARY_MAX_CHARS]
+            entry["pinned"] = bool(pinned)
+            entry["key_type"] = entry.get("key_type") or (
+                "openid" if OPENID_RE.fullmatch(key) else "manual"
+            )
+            if source:
+                entry["manualSource"] = str(source)
+            entry["summaryUpdatedAt"] = self._today()
+            entry.setdefault("lastSeen", self._now())
+            members[key] = entry
+            self._data["updatedAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+            self._save_locked()
 
     # ---------------- 给 prompt 用 ----------------
 

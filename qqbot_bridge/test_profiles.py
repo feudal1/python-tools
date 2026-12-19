@@ -126,6 +126,27 @@ class ProfileBookTests(unittest.TestCase):
         self.assertTrue(self.book.update())
         self.assertEqual(self.book._data["members"]["A"]["summary"], "话少")
 
+    def test_manual_pinned_profile_and_openid_link(self):
+        self.book.set_manual(
+            "bilibili:36024018", "梁山kne", "B站UP主，做RE4的MOD，喜欢明日方舟",
+            role="member", source="https://space.bilibili.com/36024018",
+        )
+        lines = self.book.profile_lines()
+        self.assertEqual(lines, ["梁山kne（群友）：B站UP主，做RE4的MOD，喜欢明日方舟"])
+        self.assertEqual(self.book._data["members"]["bilibili:36024018"]["key_type"], "manual")
+
+        oid = "A" * 32
+        self.book.record(oid, "梁山kne", "member", "大家好", self.now)
+        self.book._complete = lambda prompt: json.dumps({"M1": "自动总结不应覆盖"})
+        self.assertTrue(self.book.update())
+        members = self.book._data["members"]
+        self.assertNotIn("bilibili:36024018", members)
+        self.assertIn(oid, members)
+        self.assertEqual(members[oid]["summary"], "B站UP主，做RE4的MOD，喜欢明日方舟")
+        self.assertTrue(members[oid]["pinned"])
+        self.assertEqual(members[oid]["key_type"], "openid")
+        self.assertEqual(members[oid]["messageCount"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
