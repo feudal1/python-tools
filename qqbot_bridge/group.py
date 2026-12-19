@@ -50,6 +50,9 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
 IMAGE_MAX_BYTES = 4 * 1024 * 1024
+# 群被动回复：同一条 msg_id 最多 5 次，60 分钟内有效
+GROUP_MAX_PASSIVE = 5
+PASSIVE_WINDOW = 60 * 60
 
 
 @dataclass
@@ -235,6 +238,11 @@ class GroupBridge:
         self._recent: deque[str] = deque(maxlen=max(0, settings.qq_group_context))
         self.group_openid = settings.qq_group_id
         self.owner_ids: set[str] = set(settings.qq_group_owner_openids)
+        self._seq_used: dict[str, int] = {}  # msg_id 已经用掉的被动回复 msg_seq
+        self._seq_lock = asyncio.Lock()
+        # 最近一条收到的群用户消息（/push 没有可用锚点时兜底用）
+        self._last_msg_id = ""
+        self._last_msg_at = 0.0
         self._state_path = Path(settings.qq_group_state)
         self._batcher = QuietBatcher(
             settings.qq_batch_quiet,
@@ -300,6 +308,10 @@ class GroupBridge:
         if ev.ts and (time.time() - ev.ts) > self.settings.qq_group_max_age:
             LOG.info("跳过 %d 秒前的旧群消息", int(time.time() - ev.ts))
             return
+        if not ev.author_bot:
+            # 只记已锁定群里的最近用户消息，给异步回传当被动回复锚点
+            self._last_msg_id = ev.msg_id
+            self._last_msg_at = time.time()
 
         ok, reason = should_reply(ev, self.owner_ids)
         if reason == "bot":
@@ -346,31 +358,110 @@ class GroupBridge:
         if not items:
             return
         lines = self._batch_lines(items)
+        # 锚在这批最新那条的 msg_id 上；game-buddy 异步结果也用同一个 reply_ctx 回传
+        anchor = items[-1].msg_id
+        reply_ctx = {"group_openid": group_openid, "msg_id": anchor}
         async with self._lock:
-            reply = await self._answer(items)
+            reply = await self._answer(items, reply_ctx)
         if not reply:
             return
-        chunks = split_chunks(reply, min(self.settings.qq_chunk_size, 900))
-        # 锚在这批最新那条的 msg_id 上（被动回复 60 分钟内有效，攒多久都来得及）
-        anchor = items[-1].msg_id
-        for idx, chunk in enumerate(chunks, start=1):
-            try:
-                await self._send(group_openid, anchor, chunk, idx)
-            except Exception as exc:  # noqa: BLE001 - 回复失败只记日志
-                LOG.warning("群回复发送失败（第 %d 段）：%s", idx, exc)
-                break
+        async with self._seq_lock:
+            result = await self._send_passive(group_openid, anchor, reply)
+        if not result.get("ok"):
+            LOG.warning("群回复发送失败（msg_id=%s）：%s", anchor, result.get("error"))
+        parts = int(result.get("parts") or 0)
         self._recent.extend(lines)
         self._recent.append(f"玛丽：{reply[:160]}")
         people = {it.who for it in items}
         LOG.info("群消息已回（攒了 %d 条/共 %d 段，%s）：%s",
-                 len(items), len(chunks), "、".join(sorted(people)), reply[:60])
+                 len(items), parts, "、".join(sorted(people)), reply[:60])
 
-    async def _answer(self, items: list[Pending]) -> str:
+    def _remaining_seq(self, msg_id: str) -> int:
+        used = int(self._seq_used.get(msg_id, 0))
+        return max(0, GROUP_MAX_PASSIVE - used)
+
+    async def _send_passive(self, group_openid: str, msg_id: str, text: str) -> dict:
+        """按 msg_id 记账发被动回复：seq 接着已用次数递增，一条消息最多 5 次。"""
+        used = int(self._seq_used.get(msg_id, 0))
+        remaining = max(0, GROUP_MAX_PASSIVE - used)
+        if remaining <= 0:
+            return {"ok": True, "passive": True, "parts": 0, "msg_id": msg_id}
+        chunks = split_chunks(text, min(self.settings.qq_chunk_size, 900), limit=remaining)
+        if not chunks:
+            return {"ok": False, "error": "empty text", "passive": True, "parts": 0}
+        seq = used
+        parts = 0
+        for chunk in chunks:
+            seq += 1
+            try:
+                await self._send(group_openid, msg_id, chunk, seq)
+            except Exception as exc:  # noqa: BLE001 - 回复失败只记日志，别把监听带掉
+                LOG.warning("群被动回复发送失败（msg_id=%s，第 %d 段）：%s", msg_id, seq, exc)
+                return {
+                    "ok": False,
+                    "error": str(exc),
+                    "passive": True,
+                    "parts": parts,
+                    "msg_id": msg_id,
+                    "seq": seq,
+                }
+            self._seq_used[msg_id] = seq
+            parts += 1
+        return {
+            "ok": True,
+            "passive": True,
+            "parts": parts,
+            "msg_id": msg_id,
+            "seq_start": used + 1,
+            "seq_end": seq,
+        }
+
+    async def push_reply(self, group_openid: str, msg_id: str, text: str) -> dict:
+        """game-buddy 异步结果回传：优先被动回复，其次最近用户消息，最后主动消息。"""
+        text = (text or "").strip()
+        if not text:
+            return {"ok": False, "error": "empty text"}
+        group_openid = (group_openid or "").strip()
+        if self.group_openid and group_openid and group_openid != self.group_openid:
+            return {"ok": False, "error": "group mismatch"}
+        if not group_openid:
+            group_openid = self.group_openid
+        if not group_openid:
+            return {"ok": False, "error": "group_openid required"}
+        msg_id = (msg_id or "").strip()
+        async with self._seq_lock:
+            anchor = ""
+            if msg_id and self._remaining_seq(msg_id) > 0:
+                anchor = msg_id
+            else:
+                last_id = self._last_msg_id
+                fresh = bool(last_id) and (time.time() - self._last_msg_at) <= PASSIVE_WINDOW
+                if fresh and self._remaining_seq(last_id) > 0:
+                    anchor = last_id
+            if anchor:
+                result = await self._send_passive(group_openid, anchor, text)
+                if result.get("ok"):
+                    LOG.info("群回传（被动回复 %d 段，msg_id=%s，seq %s..%s）",
+                             result.get("parts", 0), anchor,
+                             result.get("seq_start"), result.get("seq_end"))
+                return result
+
+            # 没有可用被动回复锚点：发一条主动消息（群 msg_id 为空时不带 msg_id/msg_seq）
+            part = split_chunks(text, min(self.settings.qq_chunk_size, 900), limit=1)[0]
+            try:
+                await self._send(group_openid, "", part, 0)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("群主动消息发送失败：%s", exc)
+                return {"ok": False, "error": str(exc), "passive": False, "parts": 0}
+            LOG.info("群回传（主动消息）：%s", part[:60])
+            return {"ok": True, "passive": False, "parts": 1, "msg_id": "", "seq": 0}
+
+    async def _answer(self, items: list[Pending], reply_ctx: dict | None = None) -> str:
         images: list[str] = []
         for it in items:
             images.extend(it.extra.get("images") or [])
         prompt = self._build_prompt(items)
-        reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:])
+        reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:], reply_ctx)
         if reply:
             return reply
         reply = await asyncio.to_thread(self._ask_plain, prompt, images[-2:])
@@ -413,10 +504,12 @@ class GroupBridge:
         return "\n".join(lines)
 
     # ---- 下游：陪玩 AI（带人设+记忆），连不上退回工作助手 plainCompletion ----
-    def _ask_buddy(self, prompt: str, images: list[str]) -> str:
+    def _ask_buddy(self, prompt: str, images: list[str], reply_ctx: dict | None = None) -> str:
         payload: dict = {"text": prompt, "source": "qqgroup"}
         if images:
             payload["images"] = images
+        if reply_ctx:
+            payload["reply_ctx"] = reply_ctx
         req = urllib.request.Request(
             self.settings.buddy_url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),

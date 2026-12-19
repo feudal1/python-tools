@@ -3,6 +3,7 @@ import base64
 import dataclasses
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -186,7 +187,7 @@ class ParseTests(unittest.TestCase):
                 sent.append(args)
 
             bridge._send = send
-            bridge._ask_buddy = lambda prompt, images: "在"
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "在"
             old = payload(role="owner", member=OWNER, ts="2026-01-01T00:00:00+08:00")
             asyncio.run(bridge.on_event(old))
             self.assertEqual(sent, [])
@@ -202,7 +203,7 @@ class BridgeTests(unittest.TestCase):
                 sent.append((group_openid, msg_id, content, seq))
 
             bridge._send = send
-            bridge._ask_buddy = lambda prompt, images: "在的在的～"
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "在的在的～"
 
             # 别人闲聊也回（任何人说话都能触发），并锁定群 openid
             asyncio.run(bridge.on_event(payload(mid="m1", content="今天好热")))
@@ -247,7 +248,7 @@ class BridgeTests(unittest.TestCase):
                 sent.append(seq)
 
             bridge._send = send
-            bridge._ask_buddy = lambda prompt, images: "啊" * 450
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "啊" * 450
             asyncio.run(bridge.on_event(payload(role="owner", member=OWNER)))
             self.assertEqual(sent, [1, 2, 3])
 
@@ -261,7 +262,8 @@ class BridgeTests(unittest.TestCase):
                 sent.append((group_openid, msg_id, content, seq))
 
             bridge._send = send
-            bridge._ask_buddy = lambda prompt, images: (prompts.append(prompt), "哈哈")[1]
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: (
+                prompts.append(prompt), "哈哈")[1]
             content = '<faceType=6,faceId="0",ext="eyJ0ZXh0IjoiIn0=">'
             asyncio.run(bridge.on_event(payload(mid="f1", content=content)))
             self.assertEqual(len(sent), 1, "纯表情消息不能被当成空消息丢掉")
@@ -272,7 +274,7 @@ class BridgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bridge = GroupBridge(settings(tmp), None)
             seen = []
-            bridge._ask_buddy = lambda prompt, images: ""
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: ""
             bridge._ask_plain = lambda prompt, images=None: (seen.append(images), "好的")[1]
             item = Pending("小明", "[表情包]", "m1", extra={"images": ["QUJD", "REVG"]})
             reply = asyncio.run(bridge._answer([item]))
@@ -321,6 +323,173 @@ class BridgeTests(unittest.TestCase):
                 bridge._ask_plain("纯文本")
             self.assertEqual(captured["body"]["messages"][1]["content"], "纯文本")
 
+    def test_reply_ctx_passed_to_ask_buddy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((group_openid, msg_id, content, seq))
+
+            bridge._send = send
+            seen = []
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: (
+                seen.append(reply_ctx), "好")[1]
+            asyncio.run(bridge.on_event(payload(mid="m1", content="在吗")))
+            self.assertEqual(seen, [{"group_openid": GROUP, "msg_id": "m1"}])
+            self.assertEqual(sent, [(GROUP, "m1", "好", 1)])
+
+    def test_ask_buddy_payload_includes_reply_ctx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GroupBridge(settings(tmp), None)
+            captured = {}
+
+            class Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return json.dumps({"ok": True, "reply": "嗯"}).encode("utf-8")
+
+            def fake_urlopen(req, timeout=0):
+                captured["body"] = json.loads(req.data.decode("utf-8"))
+                return Resp()
+
+            ctx = {"group_openid": GROUP, "msg_id": "m1"}
+            with mock.patch("qqbot_bridge.group.urllib.request.urlopen", fake_urlopen):
+                reply = bridge._ask_buddy("hi", [], ctx)
+            self.assertEqual(reply, "嗯")
+            self.assertEqual(captured["body"]["reply_ctx"], ctx)
+            with mock.patch("qqbot_bridge.group.urllib.request.urlopen", fake_urlopen):
+                bridge._ask_buddy("hi", [])
+            self.assertNotIn("reply_ctx", captured["body"])
+
+    def test_last_user_message_tracked_for_push_anchor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((group_openid, msg_id, content, seq))
+
+            bridge._send = send
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "在"
+            asyncio.run(bridge.on_event(payload(mid="u1", content="hi")))
+            self.assertEqual(bridge._last_msg_id, "u1")
+
+            # 自己的 bot 消息不记
+            asyncio.run(bridge.on_event(payload(mid="b1", content="bot", bot=True)))
+            self.assertEqual(bridge._last_msg_id, "u1")
+            # 旧消息跳过
+            asyncio.run(bridge.on_event(payload(
+                mid="old1", content="old", ts="2026-01-01T00:00:00+08:00")))
+            self.assertEqual(bridge._last_msg_id, "u1")
+            # 别的群不理
+            asyncio.run(bridge.on_event(payload(mid="x1", content="咕", group="OTHER")))
+            self.assertEqual(bridge._last_msg_id, "u1")
+
+    def test_push_reply_continues_seq_on_same_msg_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((msg_id, seq))
+
+            bridge._send = send
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "啊" * 450
+            asyncio.run(bridge.on_event(payload(mid="m1", content="在吗")))
+            self.assertEqual(sent, [("m1", 1), ("m1", 2), ("m1", 3)])
+
+            result = asyncio.run(bridge.push_reply(GROUP, "m1", "补一句"))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["passive"])
+            self.assertEqual(result["parts"], 1)
+            self.assertEqual(sent[-1], ("m1", 4))
+            self.assertEqual(bridge._seq_used["m1"], 4)
+
+    def test_push_reply_falls_back_to_recent_user_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((group_openid, msg_id, content, seq))
+
+            bridge._send = send
+            bridge.group_openid = GROUP
+            bridge._seq_used["m1"] = 5  # 传入 msg_id 额度用完
+            bridge._last_msg_id = "last1"
+            bridge._last_msg_at = time.time()
+            result = asyncio.run(bridge.push_reply(GROUP, "m1", "补一句"))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["passive"])
+            self.assertEqual(sent[-1][1], "last1")
+            self.assertEqual(sent[-1][3], 1)
+
+    def test_push_reply_proactive_when_no_passive_anchor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((group_openid, msg_id, content, seq))
+
+            bridge._send = send
+            bridge.group_openid = GROUP
+            bridge._seq_used["m1"] = 5
+            bridge._last_msg_id = ""
+            result = asyncio.run(bridge.push_reply(GROUP, "m1", "补一句"))
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["passive"])
+            self.assertEqual(sent, [(GROUP, "", "补一句", 0)])
+
+            # 最近用户消息超过 60 分钟也不能再当被动锚点
+            sent.clear()
+            bridge._last_msg_id = "last1"
+            bridge._last_msg_at = time.time() - 61 * 60
+            result = asyncio.run(bridge.push_reply(GROUP, "m1", "补一句"))
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["passive"])
+            self.assertEqual(sent, [(GROUP, "", "补一句", 0)])
+
+    def test_push_reply_rejects_group_mismatch_and_empty_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(*args):
+                sent.append(args)
+
+            bridge._send = send
+            bridge.group_openid = GROUP
+            self.assertEqual(
+                asyncio.run(bridge.push_reply("OTHERGROUP", "m1", "你好")),
+                {"ok": False, "error": "group mismatch"},
+            )
+            self.assertFalse(asyncio.run(bridge.push_reply(GROUP, "m1", "   "))["ok"])
+            self.assertEqual(sent, [])
+
+    def test_push_reply_after_five_chunks_goes_proactive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((msg_id, seq))
+
+            bridge._send = send
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "啊" * 1000
+            asyncio.run(bridge.on_event(payload(mid="m1", content="在吗")))
+            self.assertEqual([seq for _, seq in sent], [1, 2, 3, 4, 5])
+            result = asyncio.run(bridge.push_reply(GROUP, "m1", "补充"))
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["passive"])
+            self.assertEqual(sent[-1], ("", 0))
+
 
 class BatchTests(unittest.TestCase):
     """2026-12-14：别一句一句回，等安静下来把这一串一起读了一起回。"""
@@ -335,7 +504,8 @@ class BatchTests(unittest.TestCase):
             sent.append((msg_id, seq, content))
 
         bridge._send = send
-        bridge._ask_buddy = lambda prompt, images: (prompts.append(prompt), "嗯嗯")[1]
+        bridge._ask_buddy = lambda prompt, images, reply_ctx=None: (
+            prompts.append(prompt), "嗯嗯")[1]
         return bridge, sent, prompts
 
     def test_waits_for_quiet_then_answers_once(self):

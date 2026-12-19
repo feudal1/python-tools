@@ -105,6 +105,13 @@ def run(settings: Settings) -> None:
             self._push_runner = None
 
         async def _send_group(self, group_openid: str, msg_id: str, content: str, seq: int) -> None:
+            if not msg_id:
+                # 主动消息：不带 msg_id/msg_seq
+                await self.api.post_group_message(
+                    group_openid=group_openid,
+                    content=content,
+                )
+                return
             await self.api.post_group_message(
                 group_openid=group_openid,
                 content=content,
@@ -186,12 +193,20 @@ def run(settings: Settings) -> None:
                 return web.json_response({"ok": False, "error": "bad json"}, status=400)
             if not isinstance(data, dict):
                 return web.json_response({"ok": False, "error": "bad body"}, status=400)
+            group_openid = str(data.get("group_openid") or "").strip()
             openid = str(data.get("openid") or "").strip()
             msg_id = str(data.get("msg_id") or "").strip()
             text = str(data.get("text") or "").strip()
-            if not openid or not text:
+            if (not openid and not group_openid) or not text:
                 return web.json_response(
-                    {"ok": False, "error": "openid/text required"}, status=400)
+                    {"ok": False, "error": "openid/group_openid/text required"}, status=400)
+            if group_openid:
+                try:
+                    result = await self.group.push_reply(group_openid, msg_id, text)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.exception("QQ 群异步回传失败")
+                    return web.json_response({"ok": False, "error": str(exc)}, status=500)
+                return web.json_response(result)
             try:
                 result = await self._push_c2c(openid, msg_id, text)
             except Exception as exc:  # noqa: BLE001
