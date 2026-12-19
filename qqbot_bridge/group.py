@@ -42,6 +42,9 @@ LOG = logging.getLogger("qqbot_bridge")
 
 GROUP_EVENTS = ("GROUP_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE")
 AT_TAG = re.compile(r"<@!?([^>\s]+)>")
+FACE_TAG = re.compile(r"<faceType=([^>]*)>")
+FACE_TAG_LEFTOVER = re.compile(r"<faceType=[^>]*>?")
+FACE_EXT = re.compile(r'ext="([^"]*)"')
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
 IMAGE_MAX_BYTES = 4 * 1024 * 1024
@@ -102,14 +105,46 @@ def _rfc3339_ts(value: str) -> float:
         return 0.0
 
 
+def _face_text(attrs: str) -> str:
+    """解析 ``<faceType=...>`` 的标签体，返回可读占位，绝不保留原始标记。"""
+    attrs = attrs.strip()
+    if attrs.endswith("/"):
+        attrs = attrs[:-1].strip()
+    face_type = attrs.split(",", 1)[0].strip()
+    match = FACE_EXT.search(attrs)
+    text = ""
+    if match and match.group(1):
+        raw = match.group(1).strip()
+        # 兼容标准/URL-safe base64 以及缺 padding 的情况
+        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                padded = raw + "=" * (-len(raw) % 4)
+                data = json.loads(decoder(padded).decode("utf-8"))
+                text = str(data.get("text") or "").strip()
+                break
+            except Exception:  # noqa: BLE001 - 解不出就按空 text 处理
+                continue
+    if text:
+        # 已带方括号（如 [安详]）原样用，否则转成可读占位
+        if text.startswith("[") and text.endswith("]"):
+            return text
+        return f"[表情: {text}]"
+    if face_type == "6":
+        return "[表情包]"
+    return "[表情]"
+
+
 def plain_text(ev: GroupEvent) -> str:
-    """把 ``<@openid>`` 换成 ``@昵称``，顺手压掉多余空白。"""
+    """把 ``<@openid>`` 换成 ``@昵称``、表情标记换成可读占位，并压掉多余空白。"""
     names = {}
     for m in ev.mentions:
         oid = str(m.get("member_openid") or m.get("id") or "")
         if oid:
             names[oid] = str(m.get("member_nickname") or m.get("username") or "某人")
     text = AT_TAG.sub(lambda mt: "@" + names.get(mt.group(1), "某人"), ev.content or "")
+    text = FACE_TAG.sub(lambda mt: _face_text(mt.group(1)), text)
+    # 兜底：残缺/变形的标记也不能原样留给 AI
+    text = FACE_TAG_LEFTOVER.sub("[表情]", text)
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
@@ -319,7 +354,7 @@ class GroupBridge:
         reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:])
         if reply:
             return reply
-        reply = await asyncio.to_thread(self._ask_plain, prompt)
+        reply = await asyncio.to_thread(self._ask_plain, prompt, images[-2:])
         return reply or "（玛丽这边脑子还没连上，等一下下再跟我说）"
 
     def _batch_lines(self, items: list[Pending]) -> list[str]:
@@ -379,7 +414,17 @@ class GroupBridge:
             return ""
         return str(result.get("reply") or "").strip()
 
-    def _ask_plain(self, prompt: str) -> str:
+    def _ask_plain(self, prompt: str, images: list[str] | None = None) -> str:
+        user_content: object = prompt
+        if images:
+            user_content = [{"type": "text", "text": prompt}]
+            for b64 in images:
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                    }
+                )
         body = {
             "messages": [
                 {
@@ -390,7 +435,7 @@ class GroupBridge:
                         "不要提你是 AI 或模型，不要用 markdown。"
                     ),
                 },
-                {"role": "user", "content": prompt},
+                {"role": "user", "content": user_content},
             ],
             "plainCompletion": True,
             "noMemoryInject": True,

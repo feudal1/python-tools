@@ -1,10 +1,13 @@
 import asyncio
+import base64
 import dataclasses
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from qqbot_bridge.batch import Pending
 from qqbot_bridge.config import Settings
 from qqbot_bridge.group import (
     GroupBridge,
@@ -98,6 +101,59 @@ class ParseTests(unittest.TestCase):
                                 mentions=[{"member_openid": OWNER, "member_nickname": "群主阿伟"}]))
         self.assertEqual(plain_text(ev), "@群主阿伟 晚上好")
 
+    def _face_ev(self, content: str):
+        ev = parse_event(payload(content=content))
+        text = plain_text(ev)
+        self.assertNotIn("<faceType=", text)
+        return text
+
+    @staticmethod
+    def _face(content: str, ext_json: str | None = '{"text":""}', face_type: int = 6,
+              self_closing: bool = False) -> str:
+        ext = ""
+        if ext_json is not None:
+            b64 = base64.b64encode(ext_json.encode("utf-8")).decode("ascii")
+            ext = f',ext="{b64}"'
+        tail = "/" if self_closing else ""
+        return f'<faceType={face_type},faceId="0"{ext}{tail}>'
+
+    def test_face_text_placeholder(self):
+        self.assertEqual(self._face_ev(self._face("", '{"text":"微笑"}')), "[表情: 微笑]")
+
+    def test_face_bracketed_text_used_as_is(self):
+        self.assertEqual(self._face_ev(self._face("", '{"text":"[安详]"}')), "[安详]")
+
+    def test_face_type_6_empty_text_is_sticker(self):
+        self.assertEqual(self._face_ev(self._face("", '{"text":""}', face_type=6)), "[表情包]")
+
+    def test_face_other_type_empty_text(self):
+        self.assertEqual(self._face_ev(self._face("", '{"text":""}', face_type=1)), "[表情]")
+
+    def test_face_undecodable_ext(self):
+        self.assertEqual(
+            self._face_ev('<faceType=6,faceId="0",ext="!!!not-base64!!!">'), "[表情包]"
+        )
+        self.assertEqual(self._face_ev(self._face("", "not json")), "[表情包]")
+        self.assertEqual(self._face_ev(self._face("", '{"foo":"bar"}')), "[表情包]")
+        self.assertEqual(self._face_ev('<faceType=6,faceId="0">'), "[表情包]")
+
+    def test_face_self_closing_marker(self):
+        self.assertEqual(
+            self._face_ev(self._face("", '{"text":"微笑"}', self_closing=True)),
+            "[表情: 微笑]",
+        )
+        self.assertEqual(
+            self._face_ev(self._face("", '{"text":""}', self_closing=True)), "[表情包]"
+        )
+        self.assertEqual(self._face_ev('<faceType=6,faceId="0"/>'), "[表情包]")
+
+    def test_face_mixed_with_text_and_multiple_markers(self):
+        content = (
+            "哈哈 " + self._face("", '{"text":"微笑"}') + " "
+            + self._face("", '{"text":"[安详]"}')
+        )
+        self.assertEqual(self._face_ev(content), "哈哈 [表情: 微笑] [安详]")
+
     def test_chunks_capped(self):
         chunks = split_chunks("x" * 1100, 200)
         self.assertEqual(len(chunks), 5)
@@ -177,6 +233,76 @@ class BridgeTests(unittest.TestCase):
             bridge._ask_buddy = lambda prompt, images: "啊" * 450
             asyncio.run(bridge.on_event(payload(role="owner", member=OWNER)))
             self.assertEqual(sent, [1, 2, 3])
+
+    def test_pure_sticker_message_still_replies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            prompts = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent.append((group_openid, msg_id, content, seq))
+
+            bridge._send = send
+            bridge._ask_buddy = lambda prompt, images: (prompts.append(prompt), "哈哈")[1]
+            content = '<faceType=6,faceId="0",ext="eyJ0ZXh0IjoiIn0=">'
+            asyncio.run(bridge.on_event(payload(mid="f1", content=content)))
+            self.assertEqual(len(sent), 1, "纯表情消息不能被当成空消息丢掉")
+            self.assertIn("[表情包]", prompts[0])
+            self.assertNotIn("<faceType=", prompts[0])
+
+    def test_answer_fallback_passes_images_to_ask_plain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GroupBridge(settings(tmp), None)
+            seen = []
+            bridge._ask_buddy = lambda prompt, images: ""
+            bridge._ask_plain = lambda prompt, images=None: (seen.append(images), "好的")[1]
+            item = Pending("小明", "[表情包]", "m1", extra={"images": ["QUJD", "REVG"]})
+            reply = asyncio.run(bridge._answer([item]))
+            self.assertEqual(reply, "好的")
+            self.assertEqual(seen, [["QUJD", "REVG"]])
+
+    def test_ask_plain_uses_openai_content_array_with_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GroupBridge(settings(tmp), None)
+            captured = {}
+
+            class Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return json.dumps({"reply": "好"}).encode("utf-8")
+
+            def fake_urlopen(req, timeout=0):
+                captured["body"] = json.loads(req.data.decode("utf-8"))
+                return Resp()
+
+            with mock.patch("qqbot_bridge.group.urllib.request.urlopen", fake_urlopen):
+                reply = bridge._ask_plain("看看这个", ["QUJD"])
+            self.assertEqual(reply, "好")
+            body = captured["body"]
+            user = body["messages"][1]
+            self.assertEqual(
+                user["content"],
+                [
+                    {"type": "text", "text": "看看这个"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64,QUJD"},
+                    },
+                ],
+            )
+            for key in ("plainCompletion", "noMemoryInject", "disableTools", "provider"):
+                self.assertIn(key, body)
+            self.assertEqual(body["messages"][0]["role"], "system")
+
+            with mock.patch("qqbot_bridge.group.urllib.request.urlopen", fake_urlopen):
+                bridge._ask_plain("纯文本")
+            self.assertEqual(captured["body"]["messages"][1]["content"], "纯文本")
 
 
 class BatchTests(unittest.TestCase):
