@@ -53,6 +53,7 @@ def settings(tmp: str) -> Settings:
         qq_group_max_age=600.0,
         qq_group_images=False,
         qq_group_state=Path(tmp) / "state.json",
+        qq_group_profiles=False,  # 画像更新另测，别在群聊单测里调模型
         qq_chunk_size=200,
         # 老用例按「每条都回」验证，攒消息另有 BatchTests
         qq_batch_quiet=0.0,

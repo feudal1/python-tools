@@ -78,6 +78,7 @@ class Settings:
     qq_group_max_age: float
     qq_group_images: bool
     qq_group_state: Path
+    qq_group_profiles: bool
     qq_batch_quiet: float
     qq_batch_max_wait: float
     qq_push_port: int
@@ -146,6 +147,8 @@ class Settings:
             qq_group_max_age=max(60.0, _env_float("QQBOT_GROUP_MAX_AGE", 600.0)),
             qq_group_images=_env_bool("QQBOT_GROUP_IMAGES", True),
             qq_group_state=Path(_env("QQBOT_GROUP_STATE", str(DEFAULT_GROUP_STATE))),
+            # 群成员人物画像：从群聊自动归纳，一天最多更新一次（有发言才更新）
+            qq_group_profiles=_env_bool("QQBOT_GROUP_PROFILES", True),
             # 只用于群消息；单聊始终即时处理（2026-12-15 用户要求）
             qq_batch_quiet=max(0.0, _env_float("QQBOT_BATCH_QUIET", 300.0)),
             qq_batch_max_wait=max(0.0, _env_float("QQBOT_BATCH_MAX_WAIT", 0.0)),

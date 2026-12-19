@@ -19,6 +19,11 @@
 botpy 1.2.1 没有 ``GROUP_MESSAGE_CREATE`` 的解析器，靠 ``install_group_parsers()``
 把两种群事件都改成原样把网关 payload 交给 ``on_group_raw``，字段（member_role、
 mentions.is_you、attachments）比 botpy 的 GroupMessage 对象全。
+
+群成员人物画像（2026-12-19 用户要求「从聊天里自动归纳，一天更新一次，有发言的话」）：
+``profiles.py`` 把每条群聊记录按天存到状态目录旁的 ``chatlog/``，每天第一次有新发言时
+把上次更新之后的记录交给 chat-proxy 归纳有发言成员的画像，写 ``profiles.json``；
+群聊 prompt 顶部带上 ``【群成员画像】``。没发言的日期不更新。``QQBOT_GROUP_PROFILES=0`` 可关。
 """
 from __future__ import annotations
 
@@ -37,6 +42,7 @@ from pathlib import Path
 
 from .batch import Pending, QuietBatcher
 from .config import Settings
+from .profiles import PROFILE_SYSTEM, ProfileBook
 
 LOG = logging.getLogger("qqbot_bridge")
 
@@ -244,6 +250,10 @@ class GroupBridge:
         self._last_msg_id = ""
         self._last_msg_at = 0.0
         self._state_path = Path(settings.qq_group_state)
+        self._profiles: ProfileBook | None = None
+        self._profile_task: asyncio.Task | None = None
+        if settings.qq_group_profiles:
+            self._profiles = ProfileBook(self._state_path.parent, self._profile_llm)
         self._batcher = QuietBatcher(
             settings.qq_batch_quiet,
             self._flush_batch,
@@ -312,6 +322,14 @@ class GroupBridge:
             # 只记已锁定群里的最近用户消息，给异步回传当被动回复锚点
             self._last_msg_id = ev.msg_id
             self._last_msg_at = time.time()
+            if self._profiles is not None:
+                self._profiles.record(
+                    ev.member_openid, ev.nickname, ev.role,
+                    text or ("[图片]" if ev.attachments else ""),
+                    time.time(),
+                )
+                if self._profiles.due():
+                    self._schedule_profile_update()
 
         ok, reason = should_reply(ev, self.owner_ids)
         if reason == "bot":
@@ -478,6 +496,14 @@ class GroupBridge:
 
     def _build_prompt(self, items: list[Pending]) -> str:
         lines: list[str] = []
+        if self._profiles is not None:
+            profile_lines = self._profiles.profile_lines()
+            if profile_lines:
+                lines.append(
+                    "【群成员画像】（从群聊自动归纳，可能过时，只作了解每个人的参考，不要逐条复述）"
+                )
+                lines.extend(profile_lines)
+                lines.append("")
         if self._recent:
             lines.append("【群聊最近的发言】")
             lines.extend(self._recent)
@@ -583,6 +609,50 @@ class GroupBridge:
         except Exception:  # noqa: BLE001 - 读不到就用默认
             pass
         return "wawa"
+
+    # ---- 群成员人物画像：一天一次，有发言才更新 ----
+    def _profile_llm(self, prompt: str) -> str:
+        """画像归纳走 chat-proxy plainCompletion（不带人设/记忆，只要 JSON）。"""
+        body = {
+            "messages": [
+                {"role": "system", "content": PROFILE_SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+            "plainCompletion": True,
+            "noMemoryInject": True,
+            "disableTools": True,
+            "chatSessionKey": "qqbot-group-profiles",
+            "reasoning_effort": "none",
+            "provider": self._plain_provider(),
+        }
+        req = urllib.request.Request(
+            self.settings.qq_plain_url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=max(60.0, self.settings.buddy_timeout)) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return str(data.get("reply") or "").strip()
+
+    def _schedule_profile_update(self) -> None:
+        if self._profiles is None:
+            return
+        task = self._profile_task
+        if task is not None and not task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._profile_task = loop.create_task(self._run_profile_update())
+
+    async def _run_profile_update(self) -> None:
+        if self._profiles is None:
+            return
+        try:
+            await asyncio.to_thread(self._profiles.update)
+        except Exception as exc:  # noqa: BLE001 - 画像更新失败不能拖垮群聊
+            LOG.warning("群成员画像更新失败：%s", exc)
 
     def _download_image(self, url: str) -> bytes:
         try:
