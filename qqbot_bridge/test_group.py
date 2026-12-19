@@ -154,6 +154,23 @@ class ParseTests(unittest.TestCase):
         )
         self.assertEqual(self._face_ev(content), "哈哈 [表情: 微笑] [安详]")
 
+    def test_face_ext_other_keys_and_spaces(self):
+        # 参考 KiraAI 的 ext 解析：text 之外还有 name/desc 等键，标签里允许空格
+        ev = parse_event(payload(
+            content='<faceType=6, faceId="0", ext="' + base64.b64encode(
+                json.dumps({"name": "狗头"}).encode("utf-8")
+            ).decode("ascii") + '">'
+        ))
+        self.assertEqual(plain_text(ev), "[表情: 狗头]")
+
+    def test_image_urls_accept_filename_suffix_without_content_type(self):
+        ev = parse_event(payload(attachments=[
+            {"content_type": "", "filename": "sticker.gif", "url": "https://x/a"},
+            {"content_type": "image/png", "filename": "b.png", "url": "https://x/b"},
+            {"content_type": "voice", "url": "https://x/c"},
+        ]))
+        self.assertEqual(ev.image_urls(), ["https://x/a", "https://x/b"])
+
     def test_chunks_capped(self):
         chunks = split_chunks("x" * 1100, 200)
         self.assertEqual(len(chunks), 5)

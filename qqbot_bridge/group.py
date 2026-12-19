@@ -45,6 +45,8 @@ AT_TAG = re.compile(r"<@!?([^>\s]+)>")
 FACE_TAG = re.compile(r"<faceType=([^>]*)>")
 FACE_TAG_LEFTOVER = re.compile(r"<faceType=[^>]*>?")
 FACE_EXT = re.compile(r'ext="([^"]*)"')
+FACE_TEXT_KEYS = ("text", "name", "desc", "description", "prompt", "summary", "title")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
 IMAGE_MAX_BYTES = 4 * 1024 * 1024
@@ -84,9 +86,17 @@ class GroupEvent:
     def image_urls(self, limit: int = 2) -> list[str]:
         urls: list[str] = []
         for item in self.attachments:
-            ctype = str(item.get("content_type") or "")
-            if ctype.startswith("image/") and item.get("url"):
-                urls.append(str(item["url"]))
+            ctype = str(item.get("content_type") or "").lower()
+            url = str(item.get("url") or "")
+            name = str(item.get("filename") or "")
+            suffix = Path(name).suffix.lower()
+            # 参考 KiraAI：content_type 缺失/通用二进制时按文件名后缀认图
+            is_image = ctype.startswith("image/") or (
+                ctype in ("", "application/octet-stream", "binary/octet-stream")
+                and suffix in IMAGE_SUFFIXES
+            )
+            if is_image and url:
+                urls.append(url)
             if len(urls) >= limit:
                 break
         return urls
@@ -116,12 +126,21 @@ def _face_text(attrs: str) -> str:
     if match and match.group(1):
         raw = match.group(1).strip()
         # 兼容标准/URL-safe base64 以及缺 padding 的情况
-        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+        for decoder in (
+            lambda s: base64.b64decode(s, validate=True),
+            base64.urlsafe_b64decode,
+        ):
             try:
                 padded = raw + "=" * (-len(raw) % 4)
                 data = json.loads(decoder(padded).decode("utf-8"))
-                text = str(data.get("text") or "").strip()
-                break
+                if isinstance(data, dict):
+                    for key in FACE_TEXT_KEYS:
+                        value = data.get(key)
+                        if isinstance(value, str) and value.strip():
+                            text = value.strip()[:128]
+                            break
+                if text:
+                    break
             except Exception:  # noqa: BLE001 - 解不出就按空 text 处理
                 continue
     if text:
