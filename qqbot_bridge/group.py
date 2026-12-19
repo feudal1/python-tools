@@ -326,7 +326,7 @@ class GroupBridge:
                 self._profiles.record(
                     ev.member_openid, ev.nickname, ev.role,
                     text or ("[图片]" if ev.attachments else ""),
-                    time.time(),
+                    ev.ts or time.time(),
                 )
                 if self._profiles.due():
                     self._schedule_profile_update()
