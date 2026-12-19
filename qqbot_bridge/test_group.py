@@ -271,6 +271,30 @@ class BridgeTests(unittest.TestCase):
             self.assertIn("[表情包]", prompts[0])
             self.assertNotIn("<faceType=", prompts[0])
 
+    def test_group_image_is_saved_and_prompt_gets_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = dataclasses.replace(
+                settings(tmp), qq_group_images=True,
+                qq_group_image_dir=Path(tmp) / "images")
+            bridge = GroupBridge(cfg, None)
+            seen = []
+            bridge._send = mock.AsyncMock()
+            bridge._download_image = lambda url: b"\x89PNG\r\n\x1a\npayload"
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: (
+                seen.append((prompt, images)), "看到了")[1]
+            raw = payload(
+                mid="img1", content="看看这个",
+                attachments=[{"url": "https://x/a.png", "content_type": "image/png"}])
+            asyncio.run(bridge.on_event(raw))
+            files = list((Path(tmp) / "images").glob("*.png"))
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0].read_bytes(), b"\x89PNG\r\n\x1a\npayload")
+            prompt, images = seen[-1]
+            self.assertIn("图片已存盘", prompt)
+            self.assertIn(str(files[0]), prompt)
+            self.assertEqual(len(images), 1)
+            self.assertEqual(GroupBridge._image_suffix(b"\xff\xd8\xffx"), ".jpg")
+
     def test_answer_fallback_passes_images_to_ask_plain(self):
         with tempfile.TemporaryDirectory() as tmp:
             bridge = GroupBridge(settings(tmp), None)

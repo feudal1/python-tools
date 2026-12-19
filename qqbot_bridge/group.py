@@ -353,7 +353,9 @@ class GroupBridge:
             extra={"reason": reason, "voice": ev.has_voice()},
         )
         if self.settings.qq_group_images:
-            item.extra["images"] = await self._fetch_images(ev)
+            images, image_paths = await self._fetch_images(ev)
+            item.extra["images"] = images
+            item.extra["image_paths"] = image_paths
         if not self._batcher.enabled:
             await self._reply_batch(key, [item])
             return
@@ -361,13 +363,50 @@ class GroupBridge:
         LOG.info("群消息先攒着（这批第 %d 条），安静 %d 秒后再一起回：%s",
                  n, int(self._batcher.quiet), (text or "（非文本）")[:60])
 
-    async def _fetch_images(self, ev: GroupEvent) -> list[str]:
+    @staticmethod
+    def _image_suffix(raw: bytes) -> str:
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return ".png"
+        if raw.startswith(b"\xff\xd8\xff"):
+            return ".jpg"
+        if raw[:6] in (b"GIF87a", b"GIF89a"):
+            return ".gif"
+        if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+            return ".webp"
+        if raw.startswith(b"BM"):
+            return ".bmp"
+        return ".jpg"
+
+    def _save_image(self, raw: bytes, msg_id: str, index: int) -> str:
+        """把群消息附带的图片存进 AI 记忆库的 images/qqgroup（私有仓库），供以后回看/记记忆。"""
+        try:
+            directory = Path(self.settings.qq_group_image_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(msg_id or "msg"))[:60] or "msg"
+            name = (
+                f"{time.strftime('%Y%m%d-%H%M%S')}-{safe_id}-{index}"
+                f"{self._image_suffix(raw)}"
+            )
+            path = directory / name
+            path.write_bytes(raw)
+            LOG.info("群图片已存到 AI 记忆库：%s", path)
+            return str(path)
+        except OSError as exc:  # noqa: BLE001 - 存图失败不能影响回复
+            LOG.warning("群图片存盘失败：%s", exc)
+            return ""
+
+    async def _fetch_images(self, ev: GroupEvent) -> tuple[list[str], list[str]]:
         images: list[str] = []
-        for url in ev.image_urls():
+        paths: list[str] = []
+        for index, url in enumerate(ev.image_urls(), start=1):
             raw = await asyncio.to_thread(self._download_image, url)
-            if raw:
-                images.append(base64.b64encode(raw).decode("ascii"))
-        return images
+            if not raw:
+                continue
+            images.append(base64.b64encode(raw).decode("ascii"))
+            saved = await asyncio.to_thread(self._save_image, raw, ev.msg_id, index)
+            if saved:
+                paths.append(saved)
+        return images, paths
 
     # ---- 攒够一批后一次性回复 ----
     async def _flush_batch(self, group_openid: str, items: list[Pending]) -> None:
@@ -538,6 +577,8 @@ class GroupBridge:
         for it in items:
             text = (it.text or "").strip() or "（发了一张图/表情，没配字）"
             lines.append(f"{it.who}：{text[:200]}")
+            for path in it.extra.get("image_paths") or []:
+                lines.append(f"  〔图片已存盘：{path}〕")
             if it.extra.get("voice"):
                 lines.append("（这条是语音消息，你这边听不到声音）")
         return lines
@@ -560,6 +601,8 @@ class GroupBridge:
         else:
             lines.append("【现在说的】")
         lines.extend(self._batch_lines(items))
+        if any(it.extra.get("image_paths") for it in items):
+            lines.append("（图片已保存到本机 AI 记忆库；查看图片或写长期记忆时直接用上面的路径）")
         lines.append("")
         if len(items) > 1:
             lines.append(
