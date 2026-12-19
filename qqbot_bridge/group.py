@@ -236,9 +236,10 @@ class GroupBridge:
     ``send`` 是 async 可调用：``send(group_openid, msg_id, content, seq)``。
     """
 
-    def __init__(self, settings: Settings, send):
+    def __init__(self, settings: Settings, send, send_image=None):
         self.settings = settings
         self._send = send
+        self._send_image = send_image
         self._lock = asyncio.Lock()
         self._seen: dict[str, float] = {}
         self._recent: deque[str] = deque(maxlen=max(0, settings.qq_group_context))
@@ -434,6 +435,60 @@ class GroupBridge:
             "seq_end": seq,
         }
 
+    def _passive_anchor(self, msg_id: str) -> str:
+        """挑一个还能被动回复的 msg_id：优先来电的，其次最近用户消息。"""
+        msg_id = (msg_id or "").strip()
+        if msg_id and self._remaining_seq(msg_id) > 0:
+            return msg_id
+        last_id = self._last_msg_id
+        fresh = bool(last_id) and (time.time() - self._last_msg_at) <= PASSIVE_WINDOW
+        if fresh and self._remaining_seq(last_id) > 0:
+            return last_id
+        return ""
+
+    async def push_image(self, group_openid: str, msg_id: str, image_path: str) -> dict:
+        """把本机图片（表情包）发到群：优先被动回复，其次最近用户消息，最后主动消息。"""
+        image_path = (image_path or "").strip()
+        if not image_path:
+            return {"ok": False, "error": "image_path required"}
+        if self._send_image is None:
+            return {"ok": False, "error": "image sender not configured"}
+        group_openid = (group_openid or "").strip()
+        if self.group_openid and group_openid and group_openid != self.group_openid:
+            return {"ok": False, "error": "group mismatch"}
+        if not group_openid:
+            group_openid = self.group_openid
+        if not group_openid:
+            return {"ok": False, "error": "group_openid required"}
+        async with self._seq_lock:
+            anchor = self._passive_anchor(msg_id)
+            if anchor:
+                used = int(self._seq_used.get(anchor, 0))
+                seq = used + 1
+                try:
+                    await self._send_image(group_openid, anchor, image_path, seq)
+                except Exception as exc:  # noqa: BLE001 - 发图失败只记日志，别带掉监听
+                    LOG.warning("QQ群表情包发送失败（msg_id=%s，第 %d 段）：%s",
+                                anchor, seq, exc)
+                    return {
+                        "ok": False, "error": str(exc), "passive": True,
+                        "msg_id": anchor, "seq": seq,
+                    }
+                self._seq_used[anchor] = seq
+                LOG.info("QQ群表情包已发（被动回复，msg_id=%s，seq=%d）：%s",
+                         anchor, seq, Path(image_path).name)
+                return {"ok": True, "passive": True, "msg_id": anchor, "seq": seq}
+            try:
+                await self._send_image(group_openid, "", image_path, 0)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("QQ群主动表情包发送失败：%s", exc)
+                return {
+                    "ok": False, "error": str(exc), "passive": False,
+                    "msg_id": "", "seq": 0,
+                }
+            LOG.info("QQ群表情包已发（主动消息）：%s", Path(image_path).name)
+            return {"ok": True, "passive": False, "msg_id": "", "seq": 0}
+
     async def push_reply(self, group_openid: str, msg_id: str, text: str) -> dict:
         """game-buddy 异步结果回传：优先被动回复，其次最近用户消息，最后主动消息。"""
         text = (text or "").strip()
@@ -448,14 +503,7 @@ class GroupBridge:
             return {"ok": False, "error": "group_openid required"}
         msg_id = (msg_id or "").strip()
         async with self._seq_lock:
-            anchor = ""
-            if msg_id and self._remaining_seq(msg_id) > 0:
-                anchor = msg_id
-            else:
-                last_id = self._last_msg_id
-                fresh = bool(last_id) and (time.time() - self._last_msg_at) <= PASSIVE_WINDOW
-                if fresh and self._remaining_seq(last_id) > 0:
-                    anchor = last_id
+            anchor = self._passive_anchor(msg_id)
             if anchor:
                 result = await self._send_passive(group_openid, anchor, text)
                 if result.get("ok"):

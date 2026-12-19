@@ -491,6 +491,112 @@ class BridgeTests(unittest.TestCase):
             self.assertFalse(result["passive"])
             self.assertEqual(sent[-1], ("", 0))
 
+    def test_push_image_uses_next_passive_seq(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            images = []
+            bridge = GroupBridge(settings(tmp), None)
+
+            async def send_image(group_openid, msg_id, image_path, seq):
+                images.append((group_openid, msg_id, image_path, seq))
+
+            bridge._send_image = send_image
+            bridge.group_openid = GROUP
+            bridge._seq_used["m1"] = 1  # 文字回复已占 seq 1，表情包接着用 2
+            img = Path(tmp) / "sticker.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\n")
+            result = asyncio.run(bridge.push_image(GROUP, "m1", str(img)))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["passive"])
+            self.assertEqual(result["seq"], 2)
+            self.assertEqual(images, [(GROUP, "m1", str(img), 2)])
+            self.assertEqual(bridge._seq_used["m1"], 2)
+
+    def test_push_image_falls_back_to_recent_then_proactive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            images = []
+            bridge = GroupBridge(settings(tmp), None)
+            bridge.group_openid = GROUP
+
+            async def send_image(group_openid, msg_id, image_path, seq):
+                images.append((group_openid, msg_id, seq))
+
+            bridge._send_image = send_image
+            bridge.group_openid = GROUP
+            bridge._seq_used["m1"] = 5
+            bridge._last_msg_id = "last1"
+            bridge._last_msg_at = time.time()
+            result = asyncio.run(bridge.push_image(GROUP, "m1", "sticker.png"))
+            self.assertTrue(result["ok"] and result["passive"])
+            self.assertEqual(images[-1], (GROUP, "last1", 1))
+
+            images.clear()
+            bridge._last_msg_at = time.time() - 61 * 60
+            result = asyncio.run(bridge.push_image(GROUP, "m1", "sticker.png"))
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["passive"])
+            self.assertEqual(images[-1], (GROUP, "", 0))
+
+    def test_push_image_requires_sender_and_matching_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GroupBridge(settings(tmp), None)
+            bridge.group_openid = GROUP
+            self.assertFalse(asyncio.run(bridge.push_image(GROUP, "m1", "x.png"))["ok"])
+            bridge._send_image = lambda *a: asyncio.sleep(0)
+            self.assertEqual(
+                asyncio.run(bridge.push_image("OTHER", "m1", "x.png")),
+                {"ok": False, "error": "group mismatch"},
+            )
+
+
+class MediaUploadTests(unittest.TestCase):
+    def test_send_group_image_uploads_file_data_and_posts_media(self):
+        from qqbot_bridge import bot as qqbot_bot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "sticker.png"
+            raw = b"\x89PNG\r\n\x1a\npayload"
+            img.write_bytes(raw)
+            calls = {}
+
+            class FakeHttp:
+                async def request(self, route, **kwargs):
+                    calls["upload"] = kwargs
+                    return {"file_info": "FILEINFO"}
+
+            class FakeApi:
+                _http = FakeHttp()
+
+                async def post_group_message(self, **kwargs):
+                    calls["message"] = kwargs
+
+            asyncio.run(qqbot_bot.send_group_image(FakeApi(), GROUP, "m1", str(img), 2))
+            upload = calls["upload"]["json"]
+            self.assertEqual(upload["file_type"], 1)
+            self.assertEqual(upload["file_name"], "sticker.png")
+            self.assertEqual(upload["file_data"], base64.b64encode(raw).decode("ascii"))
+            message = calls["message"]
+            self.assertEqual(message["msg_type"], 7)
+            self.assertEqual(message["media"], {"file_info": "FILEINFO"})
+            self.assertEqual(message["msg_id"], "m1")
+            self.assertEqual(message["msg_seq"], 2)
+
+    def test_send_group_image_rejects_missing_file(self):
+        from qqbot_bridge import bot as qqbot_bot
+
+        class FakeHttp:
+            async def request(self, route, **kwargs):
+                raise AssertionError("不存在的文件不该上传")
+
+        class FakeApi:
+            _http = FakeHttp()
+
+            async def post_group_message(self, **kwargs):
+                raise AssertionError("不存在的文件不该发消息")
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(qqbot_bot.send_group_image(
+                FakeApi(), GROUP, "m1", "definitely-missing.png", 1))
+
 
 class BatchTests(unittest.TestCase):
     """2026-12-14：别一句一句回，等安静下来把这一串一起读了一起回。"""

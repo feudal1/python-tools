@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
+from pathlib import Path
 
 from .batch import Pending
 from .cloudlog import CloudLog, make_msg
@@ -53,6 +55,43 @@ async def _reply_message(listener, message, text: str, chunk_size: int, *,
             seq_map[msg_id] = max(int(seq_map.get(msg_id, 0)), last_seq)
 
 
+async def send_group_image(api, group_openid: str, msg_id: str,
+                           image_path: str, seq: int) -> None:
+    """上传本机图片并用媒体消息（msg_type=7）发到群；msg_id 为空时发主动消息。"""
+    path = Path(str(image_path or ""))
+    if not path.is_file():
+        raise RuntimeError(f"图片不存在：{path}")
+    raw = path.read_bytes()
+    if not raw:
+        raise RuntimeError("图片是空文件")
+    # QQ 群富媒体二进制直传上限 5MB；表情包远小于这个，超了宁可报错也别乱传。
+    if len(raw) > 5 * 1024 * 1024:
+        raise RuntimeError(f"图片太大（{len(raw)} 字节，QQ 二进制直传上限 5MB）")
+    if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        raise RuntimeError(f"QQ 群图片只支持 png/jpg：{path.name}")
+    from botpy.http import Route
+
+    media = await api._http.request(
+        Route("POST", "/v2/groups/{group_openid}/files", group_openid=group_openid),
+        json={
+            "file_type": 1,
+            "file_name": path.name,
+            "file_data": base64.b64encode(raw).decode("ascii"),
+        },
+    )
+    file_info = str((media or {}).get("file_info") or "")
+    if not file_info:
+        raise RuntimeError(f"上传图片没拿到 file_info：{str(media)[:120]}")
+    kwargs = {
+        "group_openid": group_openid,
+        "msg_type": 7,
+        "media": {"file_info": file_info},
+    }
+    if msg_id:
+        kwargs.update(msg_id=msg_id, msg_seq=seq)
+    await api.post_group_message(**kwargs)
+
+
 def _cloud(settings: Settings) -> CloudLog:
     return CloudLog(
         settings.cloud_url,
@@ -98,7 +137,7 @@ def run(settings: Settings) -> None:
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
             # 群消息：任何人说话都回（group.py，2026-12-18）；群消息攒 5 分钟再一起回
-            self.group = GroupBridge(settings, self._send_group)
+            self.group = GroupBridge(settings, self._send_group, self._send_group_image)
             # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
             self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq
             self._c2c_seen: dict[str, float] = {}  # msg_id 收到时间（被动回复 60 分钟窗口）
@@ -118,6 +157,10 @@ def run(settings: Settings) -> None:
                 msg_id=msg_id,
                 msg_seq=seq,
             )
+
+        async def _send_group_image(self, group_openid: str, msg_id: str,
+                                    image_path: str, seq: int) -> None:
+            await send_group_image(self.api, group_openid, msg_id, image_path, seq)
 
         async def on_group_raw(self, payload):
             try:
@@ -179,10 +222,10 @@ def run(settings: Settings) -> None:
                 await site.start()
             except OSError as exc:
                 await runner.cleanup()
-                LOG.error("QQ 私聊回传口启动失败（端口 %s）：%s", settings.qq_push_port, exc)
+                LOG.error("QQ 回传口启动失败（端口 %s）：%s", settings.qq_push_port, exc)
                 return
             self._push_runner = runner
-            LOG.info("QQ 私聊回传口已启动：http://127.0.0.1:%d/push", settings.qq_push_port)
+            LOG.info("QQ 回传口已启动：http://127.0.0.1:%d/push", settings.qq_push_port)
 
         async def _handle_push(self, request):
             from aiohttp import web
@@ -197,12 +240,23 @@ def run(settings: Settings) -> None:
             openid = str(data.get("openid") or "").strip()
             msg_id = str(data.get("msg_id") or "").strip()
             text = str(data.get("text") or "").strip()
-            if (not openid and not group_openid) or not text:
+            image_path = str(data.get("image_path") or "").strip()
+            if not openid and not group_openid:
                 return web.json_response(
-                    {"ok": False, "error": "openid/group_openid/text required"}, status=400)
+                    {"ok": False, "error": "openid/group_openid required"}, status=400)
+            if not text and not image_path:
+                return web.json_response(
+                    {"ok": False, "error": "text or image_path required"}, status=400)
+            if image_path and not group_openid:
+                return web.json_response(
+                    {"ok": False, "error": "私聊发图还没接，目前只支持 QQ 群"}, status=400)
             if group_openid:
                 try:
-                    result = await self.group.push_reply(group_openid, msg_id, text)
+                    if image_path:
+                        result = await self.group.push_image(
+                            group_openid, msg_id, image_path)
+                    else:
+                        result = await self.group.push_reply(group_openid, msg_id, text)
                 except Exception as exc:  # noqa: BLE001
                     LOG.exception("QQ 群异步回传失败")
                     return web.json_response({"ok": False, "error": str(exc)}, status=500)
