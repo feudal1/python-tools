@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -379,9 +378,36 @@ def synth_wav(
 
 
 def _split_sentences(text: str) -> list[str]:
-    """按句切分（。！？.!?），GPT-SoVITS 长文本单次推理会吞尾字，逐句合成再拼接是官方社区惯例。"""
-    parts = re.findall(r"[^。！？.!?]*[。！？.!?]|[^。！？.!?]+$", text)
-    out = [p.strip() for p in parts if p and p.strip()]
+    """按句切分（。！？ 始终切；英文 .!? 只在后接空白/结尾时切）。
+
+    GPT-SoVITS 长文本单次推理会吞尾字，逐句合成再拼接是官方社区惯例。
+    英文句点不能见到就切：URL（http://192.168.1.230:5173/a.html）、Windows
+    路径（C:\\x\\a.png）、小数（3.14）里的点会切出「168.」这类没有可读
+    字符的碎片，gsv_tts 文本前端报 no valid segments（2026-12-21 陪玩掉
+    SAPI 中文声就是它）。
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    out: list[str] = []
+    buf: list[str] = []
+    n = len(text)
+    for i, ch in enumerate(text):
+        buf.append(ch)
+        cut = False
+        if ch in "。！？":
+            cut = True
+        elif ch in ".!?":
+            nxt = text[i + 1] if i + 1 < n else ""
+            cut = (not nxt) or nxt.isspace()
+        if cut:
+            piece = "".join(buf).strip()
+            if piece:
+                out.append(piece)
+            buf = []
+    tail = "".join(buf).strip()
+    if tail:
+        out.append(tail)
     return out or [text]
 
 
