@@ -1,12 +1,12 @@
 # bt_volume_fix — 蓝牙耳机连接音量自动归 6
 
-EM037 蓝牙耳机每次连接都会通过 AVRCP 绝对音量把系统音量推到 50%，太吵。
+EM037 / Sleep Buas 等蓝牙耳机每次连接都会通过 AVRCP 绝对音量把系统音量推到 50%，太吵。
 Windows 注册表（`MMDevices` / `Bluetooth\Audio\AVRCP`）不保存按设备的音量记忆值，
 实验确认改注册表没用，只能连接后用 Core Audio API 强制压回。
 
 ## 行为
 
-- 检测 EM037 / S25e-30 音乐端点（按友好名匹配 `MMDevices\Audio\Render` 下的端点，GUID 变了也能跟上）从断开变激活
+- 检测 EM037 / S25e-30 / Sleep Buas 音乐端点（按友好名匹配 `MMDevices\Audio\Render` 下的端点，GUID 变了也能跟上）从断开变激活
 - 连接瞬间右下角弹置顶小窗（`popup.ps1`），实时显示音量，到 6 自动关闭
 - 等 1 秒，设音量为 6（守护期内被推高也会压回）
 - 之后 25 秒守护期内被推高就再压回；过了守护期不再干预手动调节
@@ -32,7 +32,7 @@ Unregister-ScheduledTask -TaskName 'BT-Earphone-Volume-Fix' -Confirm:$false
 
 编辑 `bt_volume_fix.ps1` 顶部配置：
 
-- `$endpointNamePatterns`：耳机名片段（正则），如 `'EM037'`；同时匹配端点友好名
+- `$endpointNamePatterns`：耳机名片段（正则），如 `'EM037'`、`'Sleep Buas'`；同时匹配端点友好名
   `…\Properties` 的 `{a45c254e-df1c-4efd-8020-67d146a850e0},2` 和设备描述
   `{b3f8fa53-0004-438e-9003-51a46e139bfc},6` —— Win11 中文版 BT 端点友好名统一是“耳机”，
   真实设备名（EM037 等）在 ,6 里

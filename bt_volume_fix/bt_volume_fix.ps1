@@ -18,7 +18,8 @@ $ErrorActionPreference = 'Continue'
 # 重新配对/换机后 GUID 会变，按名匹配不会再静默失效；如需管其他耳机往数组里加名字片段
 $endpointNamePatterns = @(
     'EM037',
-    'S25e-30'
+    'S25e-30',
+    'Sleep Buas'
 )
 # 也可直接写死端点 GUID 补充（一般用不到）
 $endpointGuids = @(
