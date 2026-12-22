@@ -178,16 +178,22 @@ def _ensure_buddy_online_sync(settings: Settings) -> bool:
 
 
 async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
-                    reply_ctx: dict | None = None) -> HarnessResult:
-    """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带桌面截图（截不到图就纯文本）。"""
+                    reply_ctx: dict | None = None,
+                    user_images: list[str] | None = None) -> HarnessResult:
+    """QQ 消息直连 game-buddy 陪玩 AI（8797 /api/chat），附带截图和用户发来的图片。"""
     payload: dict = {"text": user_text, "source": "qq"}
     if reply_ctx:
         payload["reply_ctx"] = reply_ctx
+    images: list[str] = []
     if screenshot is not None:
         try:
-            payload["images"] = [base64.b64encode(screenshot.read_bytes()).decode("ascii")]
+            images.append(base64.b64encode(screenshot.read_bytes()).decode("ascii"))
         except Exception:
             pass
+    if user_images:
+        images.extend(str(item) for item in user_images if item)
+    if images:
+        payload["images"] = images
 
     def _post() -> dict:
         req = urllib.request.Request(
@@ -209,7 +215,8 @@ async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
 
 
 async def dispatch(settings: Settings, user_text: str, screenshot: Path | None,
-                   reply_ctx: dict | None = None) -> list[HarnessResult]:
+                   reply_ctx: dict | None = None, *,
+                   user_images: list[str] | None = None) -> list[HarnessResult]:
     runners = {
         "buddy": run_buddy,
         "glm": run_glm,
@@ -222,7 +229,7 @@ async def dispatch(settings: Settings, user_text: str, screenshot: Path | None,
 
     async def _call(name: str) -> HarnessResult:
         if name == "buddy":
-            return await run_buddy(settings, user_text, screenshot, reply_ctx)
+            return await run_buddy(settings, user_text, screenshot, reply_ctx, user_images)
         return await runners[name](settings, user_text, screenshot)
 
     results = await asyncio.gather(*(_call(name) for name in selected))

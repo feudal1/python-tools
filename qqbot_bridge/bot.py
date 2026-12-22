@@ -9,7 +9,13 @@ from pathlib import Path
 from .batch import Pending
 from .cloudlog import CloudLog, make_msg
 from .config import Settings
-from .group import GroupBridge, install_group_parsers
+from .group import (
+    GroupBridge,
+    attachment_image_urls,
+    download_image,
+    install_group_parsers,
+    save_image,
+)
 from .harnesses import dispatch, format_reply
 
 
@@ -34,6 +40,33 @@ def _author_openid(message) -> str:
         or getattr(author, "id", None)
         or ""
     )
+
+
+def c2c_image_urls(message, limit: int = 2) -> list[str]:
+    """私聊消息 attachments 里的图片 URL（与群聊同样的 content_type/后缀判定）。"""
+    return attachment_image_urls(getattr(message, "attachments", None) or [], limit=limit)
+
+
+def save_private_image(settings: Settings, raw: bytes, msg_id: str, index: int) -> str:
+    """私聊图片也落盘到 AI 记忆库（images/qqprivate），供 AI 回看/记记忆。"""
+    return save_image(
+        raw, settings.qq_private_image_dir, msg_id, index, label="私聊图片")
+
+
+async def collect_c2c_images(settings: Settings, urls: list[str], msg_id: str
+                             ) -> tuple[list[str], list[str]]:
+    """下载私聊图片，返回 (base64 列表给模型看, 落盘路径列表)。"""
+    images: list[str] = []
+    paths: list[str] = []
+    for index, url in enumerate(urls, start=1):
+        raw = await asyncio.to_thread(download_image, url, "私聊图片")
+        if not raw:
+            continue
+        images.append(base64.b64encode(raw).decode("ascii"))
+        saved = await asyncio.to_thread(save_private_image, settings, raw, msg_id, index)
+        if saved:
+            paths.append(saved)
+    return images, paths
 
 
 async def _reply_message(listener, message, text: str, chunk_size: int, *,
@@ -169,16 +202,30 @@ def run(settings: Settings) -> None:
                 LOG.exception("处理群消息失败")
 
         async def _flush_c2c(self, openid: str, items: list[Pending]) -> None:
-            """即时处理单聊消息：不截图，直接把文字交给陪玩，只回一条。"""
+            """即时处理单聊消息：不截图，只把文字和用户发来的图片交给陪玩，只回一条。"""
             texts = [it.text for it in items if it.text]
-            if not texts:
+            images: list[str] = []
+            image_paths: list[str] = []
+            for it in items:
+                images.extend(it.extra.get("images") or [])
+                image_paths.extend(it.extra.get("image_paths") or [])
+            if not texts and not images:
                 return
             if len(texts) == 1:
                 user_text = texts[0]
-            else:
+            elif len(texts) > 1:
                 user_text = (
                     f"（我连着发了 {len(texts)} 条，都还没等到你回，一起看）\n"
                     + "\n".join(texts)
+                )
+            else:
+                user_text = "（发了一张图/表情，没配字）"
+            prompt_text = user_text
+            if image_paths:
+                notes = "\n".join(f"〔图片已存盘：{path}〕" for path in image_paths)
+                prompt_text += (
+                    f"\n{notes}\n"
+                    "（用户发的图片已保存到本机 AI 记忆库；查看图片或写长期记忆时直接用上面的路径）"
                 )
             message = items[-1].extra.get("message")
             if message is None:
@@ -188,9 +235,10 @@ def run(settings: Settings) -> None:
             reply_ctx = {"openid": openid, "msg_id": msg_id} if msg_id else {"openid": openid}
             async with self.busy:
                 try:
-                    # QQ 私聊不强制截图（2026-12-15 用户要求）：只看文字，别为截图耗时间
+                    # QQ 私聊不强制截图（2026-12-15 用户要求）；只要用户自己发的图
                     results = await asyncio.wait_for(
-                        dispatch(settings, user_text, None, reply_ctx=reply_ctx),
+                        dispatch(settings, prompt_text, None, reply_ctx=reply_ctx,
+                                 user_images=images),
                         timeout=settings.qq_reply_timeout,
                     )
                     reply = format_reply(results)
@@ -200,10 +248,14 @@ def run(settings: Settings) -> None:
                     LOG.exception("处理 QQ 消息失败")
                     reply = f"处理失败：{exc}"
                 await _reply_message(self, message, reply, settings.qq_chunk_size)
-            LOG.info("单聊已回（%d 条）：%s", len(texts), reply[:60])
+            LOG.info("单聊已回（%d 条）：%s", len(texts) or len(items), reply[:60])
 
             if cloud.enabled:
-                items_to_push = [make_msg("user", text) for text in texts]
+                cloud_texts = [
+                    it.text or ("[图片]" if (it.extra.get("images") or it.extra.get("image_paths")) else "")
+                    for it in items
+                ]
+                items_to_push = [make_msg("user", text) for text in cloud_texts if text]
                 items_to_push.append(make_msg("assistant", reply))
                 await asyncio.to_thread(_push_cloud, cloud, items_to_push)
 
@@ -330,10 +382,11 @@ def run(settings: Settings) -> None:
             if not settings.qq_allowed_openid:
                 LOG.info("收到消息，openid=%s（可写入 QQBOT_ALLOWED_OPENID 做白名单）", author)
             user_text = (getattr(message, "content", "") or "").strip()
-            if not user_text:
+            msg_id = str(getattr(message, "id", "") or "")
+            image_urls = c2c_image_urls(message) if settings.qq_private_images else []
+            if not user_text and not image_urls:
                 return
 
-            msg_id = str(getattr(message, "id", "") or "")
             if msg_id and msg_id not in self._c2c_seen:
                 self._c2c_seen[msg_id] = time.time()
                 self._c2c_seq.pop(msg_id, None)
@@ -342,11 +395,18 @@ def run(settings: Settings) -> None:
                     self._c2c_seen = {k: v for k, v in self._c2c_seen.items() if v >= cutoff}
                     self._c2c_seq = {k: v for k, v in self._c2c_seq.items()
                                      if k in self._c2c_seen}
+            images, image_paths = await collect_c2c_images(settings, image_urls, msg_id)
+            if image_urls:
+                LOG.info("私聊附带 %d 张图片：下载成功 %d 张", len(image_urls), len(images))
             item = Pending(
                 who="先生",
                 text=user_text,
                 msg_id=msg_id,
-                extra={"message": message},
+                extra={
+                    "message": message,
+                    "images": images,
+                    "image_paths": image_paths,
+                },
             )
             # 单聊不攒，收到就处理
             await self._flush_c2c(author, [item])

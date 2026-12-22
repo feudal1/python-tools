@@ -61,6 +61,80 @@ GROUP_MAX_PASSIVE = 5
 PASSIVE_WINDOW = 60 * 60
 
 
+def _attachment_value(item, key: str) -> str:
+    if isinstance(item, dict):
+        return str(item.get(key) or "")
+    return str(getattr(item, key, None) or "")
+
+
+def attachment_image_urls(attachments, limit: int = 2) -> list[str]:
+    """从群/私聊消息的 attachments 里挑出图片 URL（兼容 botpy 对象和原始 dict）。"""
+    urls: list[str] = []
+    for item in attachments or []:
+        ctype = _attachment_value(item, "content_type").lower()
+        url = _attachment_value(item, "url")
+        name = _attachment_value(item, "filename")
+        suffix = Path(name).suffix.lower()
+        # 参考 KiraAI：content_type 缺失/通用二进制时按文件名后缀认图
+        is_image = ctype.startswith("image/") or (
+            ctype in ("", "application/octet-stream", "binary/octet-stream")
+            and suffix in IMAGE_SUFFIXES
+        )
+        if is_image and url:
+            urls.append(url)
+        if len(urls) >= limit:
+            break
+    return urls
+
+
+def image_suffix(raw: bytes) -> str:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return ".webp"
+    if raw.startswith(b"BM"):
+        return ".bmp"
+    return ".jpg"
+
+
+def download_image(url: str, label: str = "群图片") -> bytes:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read(IMAGE_MAX_BYTES + 1)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        LOG.info("%s下载失败：%s", label, exc)
+        return b""
+    if len(raw) > IMAGE_MAX_BYTES:
+        LOG.info("%s太大（>%dKB），跳过", label, IMAGE_MAX_BYTES // 1024)
+        return b""
+    return raw
+
+
+def save_image(raw: bytes, directory: Path, msg_id: str, index: int,
+               label: str = "群图片") -> str:
+    """把消息附带的图片存进 AI 记忆库目录，供以后回看/记记忆。"""
+    try:
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(msg_id or "msg"))[:60] or "msg"
+        name = (
+            f"{time.strftime('%Y%m%d-%H%M%S')}-{safe_id}-{index}"
+            f"{image_suffix(raw)}"
+        )
+        path = directory / name
+        path.write_bytes(raw)
+        LOG.info("%s已存到 AI 记忆库：%s", label, path)
+        return str(path)
+    except OSError as exc:  # noqa: BLE001 - 存图失败不能影响回复
+        LOG.warning("%s存盘失败：%s", label, exc)
+        return ""
+
+
 @dataclass
 class GroupEvent:
     event: str
@@ -93,22 +167,7 @@ class GroupEvent:
         return False
 
     def image_urls(self, limit: int = 2) -> list[str]:
-        urls: list[str] = []
-        for item in self.attachments:
-            ctype = str(item.get("content_type") or "").lower()
-            url = str(item.get("url") or "")
-            name = str(item.get("filename") or "")
-            suffix = Path(name).suffix.lower()
-            # 参考 KiraAI：content_type 缺失/通用二进制时按文件名后缀认图
-            is_image = ctype.startswith("image/") or (
-                ctype in ("", "application/octet-stream", "binary/octet-stream")
-                and suffix in IMAGE_SUFFIXES
-            )
-            if is_image and url:
-                urls.append(url)
-            if len(urls) >= limit:
-                break
-        return urls
+        return attachment_image_urls(self.attachments, limit=limit)
 
     def has_voice(self) -> bool:
         return any(str(i.get("content_type") or "") == "voice" for i in self.attachments)
@@ -365,35 +424,12 @@ class GroupBridge:
 
     @staticmethod
     def _image_suffix(raw: bytes) -> str:
-        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
-            return ".png"
-        if raw.startswith(b"\xff\xd8\xff"):
-            return ".jpg"
-        if raw[:6] in (b"GIF87a", b"GIF89a"):
-            return ".gif"
-        if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-            return ".webp"
-        if raw.startswith(b"BM"):
-            return ".bmp"
-        return ".jpg"
+        return image_suffix(raw)
 
     def _save_image(self, raw: bytes, msg_id: str, index: int) -> str:
         """把群消息附带的图片存进 AI 记忆库的 images/qqgroup（私有仓库），供以后回看/记记忆。"""
-        try:
-            directory = Path(self.settings.qq_group_image_dir)
-            directory.mkdir(parents=True, exist_ok=True)
-            safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(msg_id or "msg"))[:60] or "msg"
-            name = (
-                f"{time.strftime('%Y%m%d-%H%M%S')}-{safe_id}-{index}"
-                f"{self._image_suffix(raw)}"
-            )
-            path = directory / name
-            path.write_bytes(raw)
-            LOG.info("群图片已存到 AI 记忆库：%s", path)
-            return str(path)
-        except OSError as exc:  # noqa: BLE001 - 存图失败不能影响回复
-            LOG.warning("群图片存盘失败：%s", exc)
-            return ""
+        return save_image(
+            raw, self.settings.qq_group_image_dir, msg_id, index, label="群图片")
 
     async def _fetch_images(self, ev: GroupEvent) -> tuple[list[str], list[str]]:
         images: list[str] = []
@@ -746,17 +782,7 @@ class GroupBridge:
             LOG.warning("群成员画像更新失败：%s", exc)
 
     def _download_image(self, url: str) -> bytes:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                raw = resp.read(IMAGE_MAX_BYTES + 1)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            LOG.info("群图片下载失败：%s", exc)
-            return b""
-        if len(raw) > IMAGE_MAX_BYTES:
-            LOG.info("群图片太大（>%dKB），跳过", IMAGE_MAX_BYTES // 1024)
-            return b""
-        return raw
+        return download_image(url, label="群图片")
 
 
 def install_group_parsers() -> None:
