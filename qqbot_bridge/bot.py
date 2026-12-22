@@ -333,15 +333,28 @@ def run(settings: Settings) -> None:
                     if remaining > 0 and fresh:
                         parts = _chunks(text, settings.qq_chunk_size, limit=remaining)
                         last = used
+                        sent = 0
                         for idx, part in enumerate(parts, start=used + 1):
-                            await self.api.post_c2c_message(
-                                openid=openid, content=part,
-                                msg_id=msg_id, msg_seq=str(idx))
+                            try:
+                                await self.api.post_c2c_message(
+                                    openid=openid, content=part,
+                                    msg_id=msg_id, msg_seq=str(idx))
+                            except Exception as exc:  # noqa: BLE001
+                                msg = str(exc)
+                                if "去重" in msg or "duplicate" in msg.lower():
+                                    # 桥重启后本地 msg_seq 记账清零，原 seq 已被 QQ 用过：
+                                    # 跳过这个序号接着用下一个，别把异步结果整条丢掉。
+                                    LOG.warning("QQ 回传 msg_seq %d 被去重，改用下一个序号（msg_id=%s）",
+                                                idx, msg_id)
+                                    continue
+                                raise
                             last = idx
-                        self._c2c_seq[msg_id] = last
-                        LOG.info("QQ 回传（被动回复 %d 段，msg_seq %d..%d）",
-                                 len(parts), used + 1, last)
-                        return {"ok": True, "passive": True, "parts": len(parts)}
+                            sent += 1
+                        if sent:
+                            self._c2c_seq[msg_id] = last
+                            LOG.info("QQ 回传（被动回复 %d 段，msg_seq %d..%d）",
+                                     sent, used + 1, last)
+                            return {"ok": True, "passive": True, "parts": sent}
                     LOG.warning("QQ 被动回复额度/窗口用完，改发主动消息（msg_id=%s）", msg_id)
                 # 主动消息有月额度，只发一段
                 part = _chunks(text, settings.qq_chunk_size, limit=1)[0]
