@@ -412,7 +412,8 @@ class PrivateMediaTests(unittest.TestCase):
             listener = self._listener(cfg)
             api = FakeMediaApi()
             listener.api = api
-            with mock.patch.object(qqbot_bot, "upload_c2c_media", fake_upload):
+            with mock.patch.object(qqbot_bot, "upload_c2c_media", fake_upload), \
+                    mock.patch.object(qqbot_bot, "publish_chat_lite_image") as sync_img:
                 resp = asyncio.run(listener._handle_push(
                     FakePushRequest({"openid": OPENID, "video_path": str(mp4)})))
                 bad = asyncio.run(listener._handle_push(
@@ -425,6 +426,88 @@ class PrivateMediaTests(unittest.TestCase):
             self.assertEqual(api.messages[0]["media"], {"file_info": "FI_HANDLE"})
             self.assertNotIn("msg_id", api.messages[0])
             self.assertEqual(bad.status, 400)
+            sync_img.assert_not_called()
+
+    def test_publish_chat_lite_image_posts_image_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = dataclasses.replace(
+                settings(tmp), chat_lite_history_url="http://127.0.0.1:8787/api/chat-lite/history")
+            img = Path(tmp) / "图 1.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\nbody")
+            captured = {}
+
+            class Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return b'{"ok":true}'
+
+            class Opener:
+                def open(self, req, timeout=0):
+                    captured["url"] = req.full_url
+                    captured["body"] = json.loads(req.data.decode("utf-8"))
+                    captured["timeout"] = timeout
+                    return Resp()
+
+            with mock.patch.object(
+                    qqbot_bot.urllib.request, "build_opener", lambda *_a: Opener()):
+                ok = qqbot_bot.publish_chat_lite_image(cfg, str(img), "有限元结果图")
+            self.assertTrue(ok)
+            self.assertEqual(captured["url"], "http://127.0.0.1:8787/api/chat-lite/history")
+            msg = captured["body"]["messages"][0]
+            self.assertEqual(msg["role"], "assistant")
+            self.assertEqual(msg["kind"], "image")
+            self.assertEqual(msg["text"], "有限元结果图")
+            self.assertEqual(Path(msg["imagePath"]).resolve(), img.resolve())
+            with mock.patch.object(
+                    qqbot_bot.urllib.request, "build_opener", lambda *_a: Opener()):
+                self.assertFalse(qqbot_bot.publish_chat_lite_image(
+                    cfg, str(Path(tmp) / "missing.png")))
+
+    def test_handle_push_image_mirrors_to_chat_lite_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = settings(tmp)
+            png = Path(tmp) / "result.png"
+            png.write_bytes(b"\x89PNG\r\n\x1a\nbody")
+
+            async def fake_upload(api, openid, path, **kwargs):
+                return "FI_IMG"
+
+            listener = self._listener(cfg)
+            listener.api = FakeMediaApi()
+            synced = []
+
+            def fake_sync(config, image_path, text=""):
+                synced.append((str(config.chat_lite_history_url), str(image_path), text))
+                return True
+
+            with mock.patch.object(qqbot_bot, "upload_c2c_media", fake_upload), \
+                    mock.patch.object(qqbot_bot, "publish_chat_lite_image", fake_sync):
+                resp = asyncio.run(listener._handle_push(FakePushRequest({
+                    "openid": OPENID, "image_path": str(png), "text": "看看图"})))
+                resp_skip = asyncio.run(listener._handle_push(FakePushRequest({
+                    "openid": OPENID, "image_path": str(png), "skip_chat_lite": True})))
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp_skip.status, 200)
+            self.assertEqual(len(synced), 1, synced)
+            self.assertEqual(synced[0][1], str(png))
+            self.assertEqual(synced[0][2], "看看图")
+            self.assertIn("/api/chat-lite/history", synced[0][0])
+
+    def test_config_derives_chat_lite_history_url(self):
+        from qqbot_bridge.config import _chat_lite_history_url
+        self.assertEqual(
+            _chat_lite_history_url("http://127.0.0.1:8787/api/chat"),
+            "http://127.0.0.1:8787/api/chat-lite/history",
+        )
+        self.assertEqual(
+            _chat_lite_history_url("http://192.168.1.230:8787"),
+            "http://192.168.1.230:8787/api/chat-lite/history",
+        )
 
 
 if __name__ == "__main__":

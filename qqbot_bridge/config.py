@@ -15,6 +15,16 @@ DEFAULT_ZCODE_CLI = Path(r"D:\zcode\resources\glm\zcode.cjs")
 DEFAULT_CURSOR_CLI = Path(os.environ.get("LOCALAPPDATA", "")) / "cursor-agent" / "agent.cmd"
 
 
+def _chat_lite_history_url(plain_url: str) -> str:
+    """由 chat-proxy 的 /api/chat 地址推导「陪玩聊天」共享历史写入地址。"""
+    base = str(plain_url or "").strip().rstrip("/")
+    if base.endswith("/api/chat"):
+        base = base[: -len("/api/chat")]
+    elif "/api/" in base:
+        base = base.split("/api/", 1)[0]
+    return (base or "http://127.0.0.1:8787").rstrip("/") + "/api/chat-lite/history"
+
+
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
@@ -90,6 +100,7 @@ class Settings:
     qq_plain_url: str
     qq_plain_provider: str
     qq_plain_config: str
+    chat_lite_history_url: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -170,6 +181,10 @@ class Settings:
             qq_plain_provider=_env("QQBOT_PLAIN_PROVIDER"),
             qq_plain_config=_env(
                 "QQBOT_PLAIN_CONFIG", str(REPO_ROOT / "game-buddy" / "app" / "config.json")
+            ),
+            chat_lite_history_url=_env(
+                "QQBOT_CHAT_LITE_HISTORY_URL",
+                _chat_lite_history_url(_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat")),
             ),
         )
 

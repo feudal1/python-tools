@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import time
+import urllib.request
 from pathlib import Path
 
 from .batch import Pending
@@ -24,6 +26,46 @@ LOG = logging.getLogger("qqbot_bridge")
 
 # 单聊一条消息最多被动回复 4 次，超过就发不出去
 C2C_MAX_CHUNKS = 4
+
+
+def publish_chat_lite_image(settings: Settings, image_path: str, text: str = "") -> bool:
+    """QQ 推图成功后，同时把图片消息写进陪玩聊天历史（网页 AI 聊天/安卓桌宠聊天页共用）。
+
+    QQ 回传口和 chat-lite 历史是两条链路：只调 /push 发 QQ 时，安卓桌宠聊天页收不到。
+    这里按 imagePath 追加一条 assistant 图片消息，聊天页走 /api/chat-artifact 回显并可点击放大。
+    """
+    path = str(image_path or "").strip()
+    if not path:
+        return False
+    p = Path(path)
+    if not p.is_file():
+        LOG.warning("聊天图片同步跳过，文件不存在：%s", path)
+        return False
+    created = int(time.time() * 1000)
+    msg = {
+        "id": f"img-{created}-{hashlib.sha1(f'{path}-{created}'.encode('utf-8')).hexdigest()[:8]}",
+        "role": "assistant",
+        "text": str(text or ""),
+        "imagePath": str(p.resolve()),
+        "backend": "buddy",
+        "createdAt": created,
+        "kind": "image",
+    }
+    url = str(getattr(settings, "chat_lite_history_url", "") or "").strip()
+    if not url:
+        url = "http://127.0.0.1:8787/api/chat-lite/history"
+    try:
+        body = json.dumps({"messages": [msg]}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=5) as resp:
+            resp.read()
+        LOG.info("聊天图片已同步到陪玩聊天历史：%s（%s）", p.name, url)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 同步失败不影响 QQ 发图
+        LOG.warning("聊天图片同步到陪玩聊天历史失败（%s）：%s", p.name, exc)
+        return False
 
 
 def _chunks(text: str, size: int, limit: int = C2C_MAX_CHUNKS) -> list[str]:
@@ -481,6 +523,9 @@ def run(settings: Settings) -> None:
                     if image_path:
                         result = await self.group.push_image(
                             group_openid, msg_id, image_path)
+                        if result.get("ok") and not data.get("skip_chat_lite"):
+                            await asyncio.to_thread(
+                                publish_chat_lite_image, settings, image_path, text)
                     else:
                         result = await self.group.push_reply(group_openid, msg_id, text)
                 except Exception as exc:  # noqa: BLE001
@@ -495,6 +540,14 @@ def run(settings: Settings) -> None:
                     result["media"] = await self._push_c2c_media(
                         openid, msg_id, media_path, media_kind)
                     result["ok"] = True
+                    if media_kind != "video" and not data.get("skip_chat_lite"):
+                        try:
+                            is_image = media_kind == "image" or media_file_type(Path(media_path)) == 1
+                        except Exception:  # noqa: BLE001
+                            is_image = False
+                        if is_image:
+                            await asyncio.to_thread(
+                                publish_chat_lite_image, settings, media_path, text)
                 except Exception as exc:  # noqa: BLE001
                     LOG.exception("QQ 媒体回传失败")
                     return web.json_response({"ok": False, "error": str(exc)}, status=500)
