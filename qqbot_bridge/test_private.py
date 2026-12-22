@@ -144,6 +144,47 @@ class PrivateImageTests(unittest.TestCase):
             self.assertEqual(len(message.replies), 1)
             self.assertIn("在的", message.replies[0]["content"])
 
+    def test_private_deferred_task_sends_no_interim_reply(self):
+        """任务已派给后台时，QQ 私聊不发中途确认；完成通知由 game-buddy /push 回来。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = settings(tmp)
+            listener = self._listener(cfg)
+            message = FakeMessage(mid="task-1", content="把图片发我")
+
+            async def fake_dispatch(config, text, screenshot, reply_ctx=None, *,
+                                     user_images=None):
+                return [HarnessResult("buddy", True, "", deferred=True)]
+
+            with mock.patch.object(qqbot_bot, "dispatch", fake_dispatch):
+                asyncio.run(listener.on_c2c_message_create(message))
+
+            self.assertEqual(message.replies, [], message.replies)
+            self.assertEqual(
+                harnesses.format_reply([HarnessResult("buddy", True, "", deferred=True)]),
+                "",
+            )
+
+    def test_run_buddy_deferred_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = settings(tmp)
+
+            class Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return json.dumps({"ok": True, "reply": "", "deferred": True}).encode("utf-8")
+
+            with mock.patch.object(harnesses, "_ensure_buddy_online_sync", return_value=True), \
+                    mock.patch.object(harnesses.urllib.request, "urlopen", lambda *_a, **_k: Resp()):
+                result = asyncio.run(harnesses.run_buddy(cfg, "把图片发我", None))
+            self.assertTrue(result.ok)
+            self.assertTrue(result.deferred)
+            self.assertEqual(result.text, "")
+
     def test_run_buddy_payload_includes_user_images(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = settings(tmp)

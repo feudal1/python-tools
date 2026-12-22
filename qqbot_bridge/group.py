@@ -603,6 +603,9 @@ class GroupBridge:
             images.extend(it.extra.get("images") or [])
         prompt = self._build_prompt(items)
         reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:], reply_ctx)
+        if reply is None:
+            # 陪玩已派后台任务：群里也先不回，完成后由 /push 回传最终结果。
+            return ""
         if reply:
             return reply
         reply = await asyncio.to_thread(self._ask_plain, prompt, images[-2:])
@@ -657,7 +660,7 @@ class GroupBridge:
         return "\n".join(lines)
 
     # ---- 下游：陪玩 AI（带人设+记忆），连不上退回工作助手 plainCompletion ----
-    def _ask_buddy(self, prompt: str, images: list[str], reply_ctx: dict | None = None) -> str:
+    def _ask_buddy(self, prompt: str, images: list[str], reply_ctx: dict | None = None) -> str | None:
         payload: dict = {"text": prompt, "source": "qqgroup"}
         if images:
             payload["images"] = images
@@ -677,6 +680,9 @@ class GroupBridge:
         if not result.get("ok"):
             LOG.warning("陪玩回复失败：%s", result.get("error"))
             return ""
+        if result.get("deferred"):
+            # 中途确认静默：等后台任务完成通知经 /push 发回群。
+            return None
         return str(result.get("reply") or "").strip()
 
     def _ask_plain(self, prompt: str, images: list[str] | None = None) -> str:

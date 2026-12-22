@@ -411,8 +411,11 @@ def run(settings: Settings) -> None:
                 except Exception as exc:  # noqa: BLE001
                     LOG.exception("处理 QQ 消息失败")
                     reply = f"处理失败：{exc}"
-                await _reply_message(self, message, reply, settings.qq_chunk_size)
-            LOG.info("单聊已回（%d 条）：%s", len(texts) or len(items), reply[:60])
+                if reply.strip():
+                    await _reply_message(self, message, reply, settings.qq_chunk_size)
+                    LOG.info("单聊已回（%d 条）：%s", len(texts) or len(items), reply[:60])
+                else:
+                    LOG.info("单聊暂不回复（已派后台任务，完成后一次性回传）")
 
             if cloud.enabled:
                 cloud_texts = [
@@ -420,8 +423,10 @@ def run(settings: Settings) -> None:
                     for it in items
                 ]
                 items_to_push = [make_msg("user", text) for text in cloud_texts if text]
-                items_to_push.append(make_msg("assistant", reply))
-                await asyncio.to_thread(_push_cloud, cloud, items_to_push)
+                if reply.strip():
+                    items_to_push.append(make_msg("assistant", reply))
+                if items_to_push:
+                    await asyncio.to_thread(_push_cloud, cloud, items_to_push)
 
         async def _start_push_server(self) -> None:
             """起本地回传口：game-buddy 异步任务做完后把结果推回这里。"""

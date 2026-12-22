@@ -22,6 +22,7 @@ class HarnessResult:
     name: str
     ok: bool
     text: str
+    deferred: bool = False
 
 
 def _clean_output(value: bytes | None, limit: int = 7000) -> str:
@@ -211,6 +212,9 @@ async def run_buddy(settings: Settings, user_text: str, screenshot: Path | None,
         return HarnessResult("buddy", False, f"连不上陪玩接口（陪玩可能没在跑）：{exc}")
     if not result.get("ok"):
         return HarnessResult("buddy", False, str(result.get("error") or "陪玩回复为空"))
+    if result.get("deferred"):
+        # 陪玩已派后台任务：中途不回复，完成后由 game-buddy 经 /push 回传最终结果。
+        return HarnessResult("buddy", True, "", deferred=True)
     return HarnessResult("buddy", True, str(result.get("reply") or "（空回复）"))
 
 
@@ -239,6 +243,9 @@ async def dispatch(settings: Settings, user_text: str, screenshot: Path | None,
 def format_reply(results: list[HarnessResult], *, max_chars: int = 6000) -> str:
     chunks: list[str] = []
     for result in results:
+        if getattr(result, "deferred", False):
+            # 后台任务的中途确认不回 QQ；完成通知走 /push。
+            continue
         title = {"glm": "GLM/ZCode", "buddy": "AI陪玩"}.get(result.name, result.name.upper())
         state = "完成" if result.ok else "失败"
         chunks.append(f"【{title}｜{state}】\n{result.text}")
