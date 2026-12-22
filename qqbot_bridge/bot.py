@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import time
 from pathlib import Path
@@ -123,6 +124,169 @@ async def send_group_image(api, group_openid: str, msg_id: str,
     if msg_id:
         kwargs.update(msg_id=msg_id, msg_seq=seq)
     await api.post_group_message(**kwargs)
+
+
+C2C_IMAGE_EXTS = (".png", ".jpg", ".jpeg")
+# 单聊富媒体二进制直传上限 5M；超过走官方分片上传（upload_prepare + PUT + part_finish + 合并）。
+C2C_DIRECT_UPLOAD_LIMIT = 5 * 1024 * 1024
+C2C_MEDIA_HARD_LIMIT = 200 * 1024 * 1024
+
+
+def media_file_type(path: Path, kind: str = "") -> int:
+    """按扩展名/显式 kind 决定 QQ 富媒体 file_type：1 图片 2 视频 3 语音 4 文件。"""
+    suffix = path.suffix.lower()
+    if kind == "video":
+        if suffix != ".mp4":
+            raise RuntimeError(f"QQ 视频只支持 mp4：{path.name}")
+        return 2
+    if kind == "image":
+        if suffix not in C2C_IMAGE_EXTS:
+            raise RuntimeError(f"QQ 图片只支持 png/jpg：{path.name}")
+        return 1
+    if suffix == ".mp4":
+        return 2
+    if suffix in C2C_IMAGE_EXTS:
+        return 1
+    if suffix == ".silk":
+        return 3
+    return 4
+
+
+async def _http_put_bytes(url: str, data: bytes) -> None:
+    """把分片 PUT 到 upload_prepare 返回的预签名地址。"""
+    import aiohttp
+
+    timeout = aiohttp.ClientTimeout(total=120)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.put(url, data=data) as resp:
+            text = await resp.text()
+            if resp.status < 200 or resp.status >= 300:
+                raise RuntimeError(f"分片上传失败 HTTP {resp.status}：{text[:180]}")
+
+
+async def upload_c2c_media(api, openid: str, path: Path, *,
+                           file_type: int | None = None,
+                           put=None) -> str:
+    """上传单聊富媒体，返回 file_info。
+
+    <=5MB 走 file_data 直传；超过 5MB 走官方分片上传：
+    upload_prepare → 分片 PUT → upload_part_finish → 携带 upload_id 调 files 合并。
+    put 可注入（测试用）。
+    """
+    from botpy.http import Route
+
+    path = Path(str(path or ""))
+    if not path.is_file():
+        raise RuntimeError(f"文件不存在：{path}")
+    size = path.stat().st_size
+    if size <= 0:
+        raise RuntimeError("文件是空文件")
+    if size > C2C_MEDIA_HARD_LIMIT:
+        raise RuntimeError(f"文件太大（{size} 字节，QQ 富媒体硬上限 200MB）")
+    if file_type is None:
+        file_type = media_file_type(path)
+    else:
+        # 显式类型也按后缀校验，避免把非 mp4 标成视频。
+        media_file_type(path, {1: "image", 2: "video"}.get(file_type, ""))
+
+    if size <= C2C_DIRECT_UPLOAD_LIMIT:
+        raw = path.read_bytes()
+        media = await api._http.request(
+            Route("POST", "/v2/users/{openid}/files", openid=openid),
+            json={
+                "file_type": file_type,
+                "file_name": path.name,
+                "file_data": base64.b64encode(raw).decode("ascii"),
+            },
+        )
+        file_info = str((media or {}).get("file_info") or "")
+        if not file_info:
+            raise RuntimeError(f"上传文件没拿到 file_info：{str(media)[:120]}")
+        return file_info
+
+    md5 = hashlib.md5()
+    sha1 = hashlib.sha1()
+    with path.open("rb") as fh:
+        md5_10m = hashlib.md5(fh.read(10002432)).hexdigest()
+        fh.seek(0)
+        while True:
+            block = fh.read(1024 * 1024)
+            if not block:
+                break
+            md5.update(block)
+            sha1.update(block)
+    prep = await api._http.request(
+        Route("POST", "/v2/users/{openid}/upload_prepare", openid=openid),
+        json={
+            "file_type": file_type,
+            "file_size": str(size),
+            "file_name": path.name,
+            "md5": md5.hexdigest(),
+            "sha1": sha1.hexdigest(),
+            "md5_10m": md5_10m,
+        },
+    )
+    upload_id = str((prep or {}).get("upload_id") or "")
+    parts = list((prep or {}).get("parts") or [])
+    if not upload_id or not parts:
+        raise RuntimeError(f"预上传没拿到 upload_id/parts：{str(prep)[:160]}")
+    default_block = int((prep or {}).get("block_size") or 0) or C2C_DIRECT_UPLOAD_LIMIT
+    put = put or _http_put_bytes
+    offset = 0
+    for part in sorted(parts, key=lambda p: int(p.get("index") or 0)):
+        index = int(part.get("index") or 0)
+        part_size = int(part.get("block_size") or default_block)
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read(part_size)
+        if not chunk:
+            raise RuntimeError(f"分片 {index} 读不到数据（offset={offset}）")
+        presigned = str(part.get("presigned_url") or "")
+        if not presigned:
+            raise RuntimeError(f"分片 {index} 没有预签名地址")
+        await put(presigned, chunk)
+        await api._http.request(
+            Route("POST", "/v2/users/{openid}/upload_part_finish", openid=openid),
+            json={
+                "upload_id": upload_id,
+                "part_index": index,
+                "block_size": str(len(chunk)),
+                "md5": hashlib.md5(chunk).hexdigest(),
+            },
+        )
+        offset += len(chunk)
+    if offset != size:
+        raise RuntimeError(f"分片合并大小对不上：{offset}/{size}")
+    merged = await api._http.request(
+        Route("POST", "/v2/users/{openid}/files", openid=openid),
+        json={
+            "file_type": file_type,
+            "srv_send_msg": False,
+            "file_name": path.name,
+            "upload_id": upload_id,
+        },
+    )
+    file_info = str((merged or {}).get("file_info") or "")
+    if not file_info:
+        raise RuntimeError(f"合并上传没拿到 file_info：{str(merged)[:160]}")
+    return file_info
+
+
+async def send_c2c_media(api, openid: str, path: Path, *,
+                         file_type: int | None = None, put=None,
+                         msg_id: str = "", msg_seq: int = 1) -> str:
+    """上传并发送单聊富媒体（msg_type=7），返回 file_info。"""
+    file_info = await upload_c2c_media(
+        api, openid, path, file_type=file_type, put=put)
+    kwargs = {
+        "openid": openid,
+        "msg_type": 7,
+        "media": {"file_info": file_info},
+    }
+    if msg_id:
+        kwargs.update(msg_id=msg_id, msg_seq=str(msg_seq))
+    await api.post_c2c_message(**kwargs)
+    return file_info
 
 
 def _cloud(settings: Settings) -> CloudLog:
@@ -293,16 +457,21 @@ def run(settings: Settings) -> None:
             msg_id = str(data.get("msg_id") or "").strip()
             text = str(data.get("text") or "").strip()
             image_path = str(data.get("image_path") or "").strip()
+            video_path = str(data.get("video_path") or "").strip()
+            file_path = str(data.get("file_path") or "").strip()
+            media_path = video_path or image_path or file_path
+            media_kind = "video" if video_path else ("image" if image_path else "")
             if not openid and not group_openid:
                 return web.json_response(
                     {"ok": False, "error": "openid/group_openid required"}, status=400)
-            if not text and not image_path:
+            if not text and not media_path:
                 return web.json_response(
-                    {"ok": False, "error": "text or image_path required"}, status=400)
-            if image_path and not group_openid:
-                return web.json_response(
-                    {"ok": False, "error": "私聊发图还没接，目前只支持 QQ 群"}, status=400)
+                    {"ok": False, "error": "text or image_path/video_path/file_path required"},
+                    status=400)
             if group_openid:
+                if media_path and not image_path:
+                    return web.json_response(
+                        {"ok": False, "error": "QQ 群目前只支持 image_path 图片"}, status=400)
                 try:
                     if image_path:
                         result = await self.group.push_image(
@@ -313,12 +482,72 @@ def run(settings: Settings) -> None:
                     LOG.exception("QQ 群异步回传失败")
                     return web.json_response({"ok": False, "error": str(exc)}, status=500)
                 return web.json_response(result)
+            if media_path:
+                try:
+                    result: dict = {}
+                    if text:
+                        result["text"] = await self._push_c2c(openid, msg_id, text)
+                    result["media"] = await self._push_c2c_media(
+                        openid, msg_id, media_path, media_kind)
+                    result["ok"] = True
+                except Exception as exc:  # noqa: BLE001
+                    LOG.exception("QQ 媒体回传失败")
+                    return web.json_response({"ok": False, "error": str(exc)}, status=500)
+                return web.json_response(result)
             try:
                 result = await self._push_c2c(openid, msg_id, text)
             except Exception as exc:  # noqa: BLE001
                 LOG.exception("QQ 异步回传失败")
                 return web.json_response({"ok": False, "error": str(exc)}, status=500)
             return web.json_response(result)
+
+        async def _push_c2c_media(self, openid: str, msg_id: str,
+                                  media_path: str, kind: str = "") -> dict:
+            """私聊回传视频/图片/文件：上传拿 file_info，再发 msg_type=7 媒体消息。"""
+            if settings.qq_allowed_openid and openid != settings.qq_allowed_openid:
+                raise RuntimeError("openid 不在白名单")
+            path = Path(str(media_path or ""))
+            if not path.is_file():
+                raise RuntimeError(f"文件不存在：{path}")
+            file_type = media_file_type(path, kind)
+            file_info = await upload_c2c_media(
+                self.api, openid, path, file_type=file_type)
+            async with self.busy:
+                if msg_id:
+                    seen = float(self._c2c_seen.get(msg_id, 0.0))
+                    used = int(self._c2c_seq.get(msg_id, 0))
+                    remaining = max(0, C2C_MAX_CHUNKS - used)
+                    fresh = not seen or (time.time() - seen) < 55 * 60
+                    if remaining > 0 and fresh:
+                        for idx in range(used + 1, C2C_MAX_CHUNKS + 1):
+                            try:
+                                await self.api.post_c2c_message(
+                                    openid=openid, msg_type=7,
+                                    media={"file_info": file_info},
+                                    msg_id=msg_id, msg_seq=str(idx))
+                            except Exception as exc:  # noqa: BLE001
+                                msg = str(exc)
+                                if "去重" in msg or "duplicate" in msg.lower():
+                                    LOG.warning(
+                                        "QQ 媒体回传 msg_seq %d 被去重，改用下一个序号（msg_id=%s）",
+                                        idx, msg_id)
+                                    continue
+                                LOG.warning(
+                                    "QQ 媒体被动回复失败（msg_seq=%d）：%s；改用主动消息",
+                                    idx, exc)
+                                break
+                            self._c2c_seq[msg_id] = idx
+                            LOG.info("QQ 媒体回传（被动回复，msg_seq=%d，%s）",
+                                     idx, path.name)
+                            return {"ok": True, "passive": True, "parts": 1,
+                                    "media": path.name, "file_type": file_type}
+                    LOG.warning("QQ 媒体被动回复额度/窗口用完，改发主动消息（msg_id=%s）", msg_id)
+                await self.api.post_c2c_message(
+                    openid=openid, msg_type=7, media={"file_info": file_info})
+                LOG.info("QQ 媒体回传（主动消息，%s，file_type=%d）",
+                         path.name, file_type)
+                return {"ok": True, "passive": False, "parts": 1,
+                        "media": path.name, "file_type": file_type}
 
         async def _push_c2c(self, openid: str, msg_id: str, text: str) -> dict:
             """异步任务结果回传：优先用原消息的被动回复额度，用完/过期才发主动消息。"""
