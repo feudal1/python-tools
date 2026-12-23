@@ -66,11 +66,16 @@ class QuietBatcher:
 
     # ---------------- 入队 ----------------
 
-    def add(self, key: str, item: Pending) -> int:
-        """收下一条；返回这个会话攒了几条。"""
+    def add(self, key: str, item: Pending, *, immediate: bool = False) -> int:
+        """收下一条；返回这个会话攒了几条。
+
+        ``immediate=True`` 用于群主/@机器人/@群主这类点名消息：不等安静窗口，
+        下一轮定时检查（最多 _tick 秒）就把已攒的这批一起交给回调，
+        同一 _tick 内连发的几条仍会自然合并。
+        """
         self._items.setdefault(key, []).append(item)
         now = time.monotonic()
-        self._last[key] = now
+        self._last[key] = now - self.quiet if immediate else now
         self._first.setdefault(key, now)
         self._ensure_loop()
         return len(self._items[key])

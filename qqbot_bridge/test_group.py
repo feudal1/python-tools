@@ -646,7 +646,7 @@ class BatchTests(unittest.TestCase):
                 async def scenario():
                     for mid, text in (("s1", "第一句"), ("s2", "第二句"), ("s3", "第三句")):
                         await bridge.on_event(
-                            payload(mid=mid, role="owner", member=OWNER, content=text)
+                            payload(mid=mid, content=text)
                         )
                         await asyncio.sleep(0.1)
                     self.assertEqual(sent, [], "还没安静下来就不该回")
@@ -666,7 +666,7 @@ class BatchTests(unittest.TestCase):
             try:
                 async def scenario():
                     await bridge.on_event(
-                        payload(mid="o1", role="owner", member=OWNER, content="我开个头")
+                        payload(mid="o1", content="我开个头")
                     )
                     await asyncio.sleep(0.2)
                     for i in range(3):
@@ -681,6 +681,37 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(len(sent), 1)
             self.assertIn("我开个头", prompts[0])
             self.assertIn("插话2", prompts[0])
+
+    def test_owner_and_at_bot_skip_quiet_window(self):
+        """2026-12-23：群主/@机器人/@群主点名找陪玩，不再等 5 分钟攒批。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge, sent, prompts = self._bridge(tmp, 0.8)
+            try:
+                async def scenario():
+                    await bridge.on_event(
+                        payload(mid="own1", role="owner", member=OWNER, content="帮我查个东西")
+                    )
+                    await asyncio.sleep(0.3)
+                    self.assertEqual(len(sent), 1, "群主消息应很快回，不等安静窗口")
+
+                    await bridge.on_event(payload(
+                        mid="at1", content="<@BOTOPENID000> 在吗",
+                        mentions=[{"member_openid": BOT, "is_you": True}],
+                    ))
+                    await asyncio.sleep(0.3)
+                    self.assertEqual(len(sent), 2, "@机器人也应很快回")
+
+                    await bridge.on_event(payload(
+                        mid="at2", content="<@OWNEROPENID123> 问问群主",
+                        mentions=[{"member_openid": OWNER, "member_role": "owner"}],
+                    ))
+                    await asyncio.sleep(0.3)
+                    self.assertEqual(len(sent), 3, "@群主也应很快回")
+
+                asyncio.run(scenario())
+            finally:
+                bridge._batcher.stop()
+            self.assertEqual(sent[-1][0], "at2")
 
 
 if __name__ == "__main__":

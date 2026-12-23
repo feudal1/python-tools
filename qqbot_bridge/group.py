@@ -14,6 +14,9 @@
 - 群里任何人说话都回（不再要求群主先开口，也不再要求 @机器人/@群主）；
 - 机器人自己的消息不回、也不进上下文；
 - 仍按安静窗口攒批，安静后整批只回一条。
+  （2026-12-23 起群主本人、@机器人、@群主这类点名消息不等安静窗口，
+  下一轮检查（约 1~2 秒）就把已攒的合并回；普通群友闲聊仍攒 5 分钟。
+  可用 QQBOT_BATCH_DIRECT_NOW=0 恢复全部攒批。）
 （2026-12-13 原规则：群主每条都回，别人 @机器人/@群主 才回。）
 
 botpy 1.2.1 没有 ``GROUP_MESSAGE_CREATE`` 的解析器，靠 ``install_group_parsers()``
@@ -418,9 +421,16 @@ class GroupBridge:
         if not self._batcher.enabled:
             await self._reply_batch(key, [item])
             return
-        n = self._batcher.add(key, item)
-        LOG.info("群消息先攒着（这批第 %d 条），安静 %d 秒后再一起回：%s",
-                 n, int(self._batcher.quiet), (text or "（非文本）")[:60])
+        # 群主/@机器人/@群主是点名找陪玩，不等 5 分钟安静窗口；
+        # 普通群友闲聊仍攒批，等大家说完（或 QQBOT_BATCH_DIRECT_NOW=0 恢复旧行为）。
+        immediate = (
+            self.settings.qq_batch_direct_now
+            and reason in ("owner", "at_bot", "at_owner")
+        )
+        n = self._batcher.add(key, item, immediate=immediate)
+        LOG.info("群消息先攒着（这批第 %d 条）%s，安静 %d 秒后再一起回：%s",
+                 n, "（点名直达）" if immediate else "",
+                 int(self._batcher.quiet), (text or "（非文本）")[:60])
 
     @staticmethod
     def _image_suffix(raw: bytes) -> str:
@@ -682,6 +692,7 @@ class GroupBridge:
             return ""
         if result.get("deferred"):
             # 中途确认静默：等后台任务完成通知经 /push 发回群。
+            LOG.info("群消息已派后台任务，中途不回，完成后由 /push 回传")
             return None
         return str(result.get("reply") or "").strip()
 
