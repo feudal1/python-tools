@@ -5,7 +5,7 @@
 2026-12-15 用户又定：「我的陪玩ai qq私聊即时处理就行了」——
 所以现在只有**群消息**走这个攒批（group.py），单聊在 bot.py 里每条即时处理。
 
-做法：每条该回的消息先丢进 ``QuietBatcher``，安静满 ``quiet`` 秒（默认 60）才把这一串
+做法：每条该回的消息先丢进 ``QuietBatcher``，安静满 ``quiet`` 秒（默认 300）才把这一串
 一起交给回调，只回一条。期间只要又有人说话（哪怕是不用回的人），计时就重新开始，
 让 AI 听到整段对话再开口。
 
@@ -50,7 +50,7 @@ class QuietBatcher:
     ) -> None:
         self.quiet = max(0.0, float(quiet_seconds or 0))
         self._flush = flush
-        # 检查间隔：安静 60 秒时每 2 秒看一眼就够；小测试里自动变细
+        # 检查间隔：安静 300 秒时每 2 秒看一眼就够；小测试里自动变细
         self._tick = max(0.02, min(10.0, float(tick) if tick else min(2.0, max(0.05, self.quiet / 4))))
         self._max_wait = max(0.0, float(max_wait or 0))
         self._items: dict[str, list[Pending]] = {}

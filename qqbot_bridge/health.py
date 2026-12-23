@@ -2,7 +2,7 @@
 
 背景：2026-12-23 用户反馈「群里怎么不回我消息」，排查发现群消息默认安静攒批，
 群主/@机器人这类点名消息也要等满安静窗口才回（已修成点名立即回，普通群友安静
-默认 60 秒，见 ``config.py`` 的 ``qq_batch_direct_now`` / ``qq_batch_quiet``）。
+默认 300 秒（5 分钟），见 ``config.py`` 的 ``qq_batch_direct_now`` / ``qq_batch_quiet``）。
 为了避免以后再出现「进程在跑但群里没反应」却没人发现，这里给群链路加常设自检：
 
 - 记录最近一次收到群消息、回复成功/失败、派后台任务等待 /push、攒批积压等状态；
@@ -34,7 +34,7 @@ PENDING_OVERDUE_SEC = 120.0
 RULES = {
     "trigger": "any_member",
     "direct_immediate": ["owner", "at_bot", "at_owner"],
-    "quiet_sec": 60,
+    "quiet_sec": 300,
     "context": ["group_profiles", "recent_group_lines", "batched_messages"],
     "isolated_shared_history": True,
     "deferred_silent_until_push": True,
@@ -81,7 +81,7 @@ class GroupHealth:
         *,
         group_openid: str = "",
         owner_count: int = 0,
-        quiet_sec: float = 60.0,
+        quiet_sec: float = 300.0,
         direct_now: bool = True,
         profiles: bool = True,
         now=None,
@@ -174,7 +174,7 @@ class GroupHealth:
                 self._state["directNow"] = bool(direct_now)
             if profiles is not None:
                 self._state["profiles"] = bool(profiles)
-            self._state["rules"] = dict(RULES, quiet_sec=float(self._state.get("quietSec", 60)))
+            self._state["rules"] = dict(RULES, quiet_sec=float(self._state.get("quietSec", 300)))
             self._persist_locked()
 
     # ---------------- 事件记录 ----------------
