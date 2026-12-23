@@ -14,11 +14,11 @@
 $ErrorActionPreference = 'Continue'
 
 # ---------- 配置 ----------
-# 按端点友好名（Properties 里的 PKEY_Device_FriendlyName，如 "EM037"/"S25e-30"）匹配，
-# 重新配对/换机后 GUID 会变，按名匹配不会再静默失效；如需管其他耳机往数组里加名字片段
+# 按端点友好名（Properties 里的 PKEY_Device_FriendlyName，如 "EM037"/"Sleep Buas"）匹配，
+# 重新配对/换机后 GUID 会变，按名匹配不会再静默失效；如需管其他耳机往数组里加名字片段。
+# 不要写显示器/扬声器名（例如 S25e-30 是联想显示器，不是耳机，写进来会把电脑默认输出压到 6%）。
 $endpointNamePatterns = @(
     'EM037',
-    'S25e-30',
     'Sleep Buas'
 )
 # 也可直接写死端点 GUID 补充（一般用不到）

@@ -6,7 +6,7 @@ Windows 注册表（`MMDevices` / `Bluetooth\Audio\AVRCP`）不保存按设备�
 
 ## 行为
 
-- 检测 EM037 / S25e-30 / Sleep Buas 音乐端点（按友好名匹配 `MMDevices\Audio\Render` 下的端点，GUID 变了也能跟上）从断开变激活
+- 检测 EM037 / Sleep Buas 音乐端点（按友好名匹配 `MMDevices\Audio\Render` 下的端点，GUID 变了也能跟上）从断开变激活（不要把显示器 S25e-30 等非耳机端点写进匹配，否则会把电脑默认输出音量压到 6%）
 - 连接瞬间右下角弹置顶小窗（`popup.ps1`），实时显示音量，到 6 自动关闭
 - 等 1 秒，设音量为 6（守护期内被推高也会压回）
 - 之后 25 秒守护期内被推高就再压回；过了守护期不再干预手动调节
