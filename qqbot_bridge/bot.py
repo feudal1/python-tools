@@ -375,7 +375,7 @@ def run(settings: Settings) -> None:
         def __init__(self):
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
-            # 群消息：任何人说话都回（group.py，2026-12-18）；群消息攒 5 分钟再一起回
+            # 群消息：任何人说话都回（group.py，2026-12-18）；普通群消息攒 1 分钟再一起回
             self.group = GroupBridge(settings, self._send_group, self._send_group_image)
             # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
             self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq

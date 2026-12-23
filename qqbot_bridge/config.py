@@ -174,7 +174,8 @@ class Settings:
             # 群成员人物画像：从群聊自动归纳，一天最多更新一次（有发言才更新）
             qq_group_profiles=_env_bool("QQBOT_GROUP_PROFILES", True),
             # 只用于群消息；单聊始终即时处理（2026-12-15 用户要求）
-            qq_batch_quiet=max(0.0, _env_float("QQBOT_BATCH_QUIET", 300.0)),
+            # 2026-12-23 用户改：普通群消息安静窗口从 300 秒改成 60 秒
+            qq_batch_quiet=max(0.0, _env_float("QQBOT_BATCH_QUIET", 60.0)),
             qq_batch_max_wait=max(0.0, _env_float("QQBOT_BATCH_MAX_WAIT", 0.0)),
             # 群主自己/@机器人/@群主这类点名消息不等安静窗口，下一轮检查就合并回
             qq_batch_direct_now=_env_bool("QQBOT_BATCH_DIRECT_NOW", True),

@@ -1,11 +1,26 @@
 import asyncio
+import os
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from qqbot_bridge.batch import Pending, QuietBatcher
 from qqbot_bridge.bot import _chunks, C2C_MAX_CHUNKS, _reply_message
+from qqbot_bridge.config import Settings
 from qqbot_bridge.harnesses import _prompt, _buddy_health_url, _buddy_start_url
+
+
+class SettingsDefaultsTests(unittest.TestCase):
+    def test_default_group_batch_quiet_is_60_seconds(self):
+        """2026-12-23 用户改：普通群消息攒批安静窗口默认 60 秒；点名消息仍直接回。"""
+        env = os.environ.copy()
+        env.pop("QQBOT_BATCH_QUIET", None)
+        env.pop("QQBOT_BATCH_DIRECT_NOW", None)
+        with mock.patch.dict(os.environ, env, clear=True):
+            cfg = Settings.from_env()
+        self.assertEqual(cfg.qq_batch_quiet, 60.0)
+        self.assertTrue(cfg.qq_batch_direct_now)
 
 
 class QuietBatcherTests(unittest.TestCase):
