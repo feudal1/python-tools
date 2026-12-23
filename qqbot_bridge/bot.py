@@ -657,8 +657,10 @@ def run(settings: Settings) -> None:
             )
             if settings.qq_batch_quiet > 0:
                 LOG.info(
-                    "回复节奏：单聊即时回；群消息攒 %d 秒后把这一串一起看、只回一条（QQBOT_BATCH_QUIET=0 群消息也每条都回）",
+                    "回复节奏：单聊即时回；群消息攒 %d 秒后把这一串一起看、只回一条"
+                    "（群主/@机器人/@群主点名消息%s；QQBOT_BATCH_QUIET=0 群消息每条都回）",
                     int(settings.qq_batch_quiet),
+                    "不等窗口直接回" if settings.qq_batch_direct_now else "也等窗口",
                 )
             else:
                 LOG.info("回复节奏：单聊、群消息都每条即时回（QQBOT_BATCH_QUIET=0）")
