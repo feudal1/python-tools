@@ -46,6 +46,7 @@ from pathlib import Path
 
 from .batch import Pending, QuietBatcher
 from .config import Settings
+from .health import GroupHealth
 from .profiles import PROFILE_SYSTEM, ProfileBook
 
 LOG = logging.getLogger("qqbot_bridge")
@@ -324,6 +325,39 @@ class GroupBridge:
             max_wait=settings.qq_batch_max_wait,
         )
         self._load_state()
+        self.health = GroupHealth(
+            settings.qq_health_file,
+            group_openid=self.group_openid,
+            owner_count=len(self.owner_ids),
+            quiet_sec=settings.qq_batch_quiet,
+            direct_now=settings.qq_batch_direct_now,
+            profiles=settings.qq_group_profiles,
+        )
+
+    def _sync_health_meta(self) -> None:
+        self.health.configure(
+            group_openid=self.group_openid,
+            owner_count=len(self.owner_ids),
+            quiet_sec=self.settings.qq_batch_quiet,
+            direct_now=self.settings.qq_batch_direct_now,
+            profiles=self.settings.qq_group_profiles,
+        )
+
+    def _update_pending_health(self) -> None:
+        snap = self._batcher.pending_snapshot()
+        self.health.set_pending(
+            batches=int(snap.get("batches") or 0),
+            messages=int(snap.get("messages") or 0),
+            oldest_sec=float(snap.get("oldest_sec") or 0),
+        )
+
+    def self_check(self) -> dict:
+        """群链路自检：把攒批积压同步进 health 再判定，返回最新快照。"""
+        self._update_pending_health()
+        return self.health.self_check()
+
+    def health_snapshot(self) -> dict:
+        return self.health.snapshot()
 
     # ---- 学到的群 / 群主 openid 落盘（重启后「@我」也认得）----
     def _load_state(self) -> None:
@@ -375,6 +409,7 @@ class GroupBridge:
         if ev.role == ROLE_OWNER and ev.member_openid and ev.member_openid not in self.owner_ids:
             self.owner_ids.add(ev.member_openid)
             LOG.info("记下群主 openid=%s（@群主 时认得出是谁）", ev.member_openid)
+        self._sync_health_meta()
 
         text = plain_text(ev)
         if not text and not ev.attachments:
@@ -415,6 +450,13 @@ class GroupBridge:
             msg_id=ev.msg_id,
             extra={"reason": reason, "voice": ev.has_voice()},
         )
+        # 群主/@机器人/@群主是点名找陪玩，不等安静窗口；普通群友闲聊仍攒批
+        # （默认 60 秒；QQBOT_BATCH_DIRECT_NOW=0 恢复全部攒批）。
+        immediate = (
+            self.settings.qq_batch_direct_now
+            and reason in ("owner", "at_bot", "at_owner")
+        )
+        self.health.mark_inbound(reason, direct=immediate)
         if self.settings.qq_group_images:
             images, image_paths = await self._fetch_images(ev)
             item.extra["images"] = images
@@ -422,13 +464,8 @@ class GroupBridge:
         if not self._batcher.enabled:
             await self._reply_batch(key, [item])
             return
-        # 群主/@机器人/@群主是点名找陪玩，不等安静窗口；普通群友闲聊仍攒批
-        # （默认 60 秒；QQBOT_BATCH_DIRECT_NOW=0 恢复全部攒批）。
-        immediate = (
-            self.settings.qq_batch_direct_now
-            and reason in ("owner", "at_bot", "at_owner")
-        )
         n = self._batcher.add(key, item, immediate=immediate)
+        self._update_pending_health()
         LOG.info("群消息先攒着（这批第 %d 条）%s，安静 %d 秒后再一起回：%s",
                  n, "（点名直达）" if immediate else "",
                  int(self._batcher.quiet), (text or "（非文本）")[:60])
@@ -462,19 +499,41 @@ class GroupBridge:
     async def _reply_batch(self, group_openid: str, items: list[Pending]) -> None:
         if not items:
             return
+        started = time.time()
         lines = self._batch_lines(items)
         # 锚在这批最新那条的 msg_id 上；game-buddy 异步结果也用同一个 reply_ctx 回传
         anchor = items[-1].msg_id
         reply_ctx = {"group_openid": group_openid, "msg_id": anchor}
         async with self._lock:
             reply = await self._answer(items, reply_ctx)
+        if reply is None:
+            # 陪玩已派后台任务：中途不回，等完成通知走 /push。
+            self.health.mark_deferred()
+            self._update_pending_health()
+            LOG.info("群消息已派后台任务，中途不回，完成后由 /push 回传（攒了 %d 条）",
+                     len(items))
+            return
         if not reply:
+            self.health.mark_reply(
+                False, error="empty reply",
+                latency_ms=int((time.time() - started) * 1000),
+            )
+            self._update_pending_health()
             return
         async with self._seq_lock:
             result = await self._send_passive(group_openid, anchor, reply)
-        if not result.get("ok"):
-            LOG.warning("群回复发送失败（msg_id=%s）：%s", anchor, result.get("error"))
         parts = int(result.get("parts") or 0)
+        ok = bool(result.get("ok")) and parts > 0
+        error = str(result.get("error") or "")
+        if result.get("ok") and parts <= 0:
+            error = "passive reply quota exhausted"
+        self.health.mark_reply(
+            ok, parts=parts, error=error,
+            latency_ms=int((time.time() - started) * 1000),
+        )
+        self._update_pending_health()
+        if not ok:
+            LOG.warning("群回复发送失败（msg_id=%s）：%s", anchor, error)
         self._recent.extend(lines)
         self._recent.append(f"玛丽：{reply[:160]}")
         people = {it.who for it in items}
@@ -490,7 +549,8 @@ class GroupBridge:
         used = int(self._seq_used.get(msg_id, 0))
         remaining = max(0, GROUP_MAX_PASSIVE - used)
         if remaining <= 0:
-            return {"ok": True, "passive": True, "parts": 0, "msg_id": msg_id}
+            return {"ok": False, "error": "passive reply quota exhausted",
+                    "passive": True, "parts": 0, "msg_id": msg_id}
         chunks = split_chunks(text, min(self.settings.qq_chunk_size, 900), limit=remaining)
         if not chunks:
             return {"ok": False, "error": "empty text", "passive": True, "parts": 0}
@@ -556,11 +616,13 @@ class GroupBridge:
                 except Exception as exc:  # noqa: BLE001 - 发图失败只记日志，别带掉监听
                     LOG.warning("QQ群表情包发送失败（msg_id=%s，第 %d 段）：%s",
                                 anchor, seq, exc)
+                    self.health.mark_push(False, error=str(exc), kind="image")
                     return {
                         "ok": False, "error": str(exc), "passive": True,
                         "msg_id": anchor, "seq": seq,
                     }
                 self._seq_used[anchor] = seq
+                self.health.mark_push(True, kind="image")
                 LOG.info("QQ群表情包已发（被动回复，msg_id=%s，seq=%d）：%s",
                          anchor, seq, Path(image_path).name)
                 return {"ok": True, "passive": True, "msg_id": anchor, "seq": seq}
@@ -568,10 +630,12 @@ class GroupBridge:
                 await self._send_image(group_openid, "", image_path, 0)
             except Exception as exc:  # noqa: BLE001
                 LOG.warning("QQ群主动表情包发送失败：%s", exc)
+                self.health.mark_push(False, error=str(exc), kind="image")
                 return {
                     "ok": False, "error": str(exc), "passive": False,
                     "msg_id": "", "seq": 0,
                 }
+            self.health.mark_push(True, kind="image")
             LOG.info("QQ群表情包已发（主动消息）：%s", Path(image_path).name)
             return {"ok": True, "passive": False, "msg_id": "", "seq": 0}
 
@@ -593,9 +657,13 @@ class GroupBridge:
             if anchor:
                 result = await self._send_passive(group_openid, anchor, text)
                 if result.get("ok"):
+                    self.health.mark_push(True, kind="text")
                     LOG.info("群回传（被动回复 %d 段，msg_id=%s，seq %s..%s）",
                              result.get("parts", 0), anchor,
                              result.get("seq_start"), result.get("seq_end"))
+                else:
+                    self.health.mark_push(
+                        False, error=str(result.get("error") or ""), kind="text")
                 return result
 
             # 没有可用被动回复锚点：发一条主动消息（群 msg_id 为空时不带 msg_id/msg_seq）
@@ -604,11 +672,13 @@ class GroupBridge:
                 await self._send(group_openid, "", part, 0)
             except Exception as exc:  # noqa: BLE001
                 LOG.warning("群主动消息发送失败：%s", exc)
+                self.health.mark_push(False, error=str(exc), kind="text")
                 return {"ok": False, "error": str(exc), "passive": False, "parts": 0}
+            self.health.mark_push(True, kind="text")
             LOG.info("群回传（主动消息）：%s", part[:60])
             return {"ok": True, "passive": False, "parts": 1, "msg_id": "", "seq": 0}
 
-    async def _answer(self, items: list[Pending], reply_ctx: dict | None = None) -> str:
+    async def _answer(self, items: list[Pending], reply_ctx: dict | None = None) -> str | None:
         images: list[str] = []
         for it in items:
             images.extend(it.extra.get("images") or [])
@@ -616,7 +686,7 @@ class GroupBridge:
         reply = await asyncio.to_thread(self._ask_buddy, prompt, images[-2:], reply_ctx)
         if reply is None:
             # 陪玩已派后台任务：群里也先不回，完成后由 /push 回传最终结果。
-            return ""
+            return None
         if reply:
             return reply
         reply = await asyncio.to_thread(self._ask_plain, prompt, images[-2:])

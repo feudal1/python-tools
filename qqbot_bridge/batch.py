@@ -88,6 +88,22 @@ class QuietBatcher:
     def count(self, key: str) -> int:
         return len(self._items.get(key) or [])
 
+    def pending_snapshot(self) -> dict:
+        """给群链路自检用：当前攒了几批/几条、最老的一条等了多久。"""
+        now = time.monotonic()
+        batches = 0
+        messages = 0
+        oldest = 0.0
+        for key, items in self._items.items():
+            if not items:
+                continue
+            batches += 1
+            messages += len(items)
+            first = self._first.get(key)
+            if first is not None:
+                oldest = max(oldest, now - first)
+        return {"batches": batches, "messages": messages, "oldest_sec": oldest}
+
     def drop(self, key: str) -> list[Pending]:
         self._last.pop(key, None)
         self._first.pop(key, None)

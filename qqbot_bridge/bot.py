@@ -381,6 +381,8 @@ def run(settings: Settings) -> None:
             self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq
             self._c2c_seen: dict[str, float] = {}  # msg_id 收到时间（被动回复 60 分钟窗口）
             self._push_runner = None
+            self._selfcheck_task = None
+            self._last_selfcheck_key = None
 
         async def _send_group(self, group_openid: str, msg_id: str, content: str, seq: int) -> None:
             if not msg_id:
@@ -404,7 +406,8 @@ def run(settings: Settings) -> None:
         async def on_group_raw(self, payload):
             try:
                 await self.group.on_event(payload)
-            except Exception:  # noqa: BLE001 - 群消息出错不能把整个监听带掉
+            except Exception as exc:  # noqa: BLE001 - 群消息出错不能把整个监听带掉
+                self.group.health.mark_exception("on_group_raw", exc)
                 LOG.exception("处理群消息失败")
 
         async def _flush_c2c(self, openid: str, items: list[Pending]) -> None:
@@ -471,13 +474,15 @@ def run(settings: Settings) -> None:
                     await asyncio.to_thread(_push_cloud, cloud, items_to_push)
 
         async def _start_push_server(self) -> None:
-            """起本地回传口：game-buddy 异步任务做完后把结果推回这里。"""
+            """起本地回传口：/push 收 game-buddy 异步结果，/health 给自检和监控页读。"""
             if self._push_runner is not None:
                 return
             from aiohttp import web
 
             app = web.Application()
             app.router.add_post("/push", self._handle_push)
+            app.router.add_get("/health", self._handle_health)
+            app.router.add_get("/status", self._handle_health)
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
             site = web.TCPSite(runner, "127.0.0.1", settings.qq_push_port)
@@ -485,10 +490,44 @@ def run(settings: Settings) -> None:
                 await site.start()
             except OSError as exc:
                 await runner.cleanup()
+                self.group.health.set_push_server(False)
                 LOG.error("QQ 回传口启动失败（端口 %s）：%s", settings.qq_push_port, exc)
                 return
             self._push_runner = runner
-            LOG.info("QQ 回传口已启动：http://127.0.0.1:%d/push", settings.qq_push_port)
+            self.group.health.set_push_server(True)
+            LOG.info("QQ 回传口已启动：http://127.0.0.1:%d/push（自检：/health）",
+                     settings.qq_push_port)
+
+        async def _handle_health(self, request):
+            from aiohttp import web
+
+            return web.json_response(self.group.health_snapshot())
+
+        async def _selfcheck_loop(self) -> None:
+            """每 60 秒跑一次群链路自检；状态变化才写日志，避免刷屏。"""
+            while True:
+                try:
+                    snap = self.group.self_check()
+                    key = (snap.get("status"), tuple(snap.get("warnings") or []))
+                    if key != self._last_selfcheck_key:
+                        if snap.get("status") == "ok":
+                            LOG.info(
+                                "群链路自检正常：群=%s，最近回复=%s，等待回传=%s，攒批=%s",
+                                snap.get("groupOpenid") or "未锁定",
+                                snap.get("lastReplyAt") or "无",
+                                bool(snap.get("awaitingPush")),
+                                snap.get("pendingMessages", 0),
+                            )
+                        else:
+                            LOG.warning(
+                                "群链路自检 %s：%s",
+                                snap.get("status"),
+                                "；".join(snap.get("warnings") or []) or "未知问题",
+                            )
+                        self._last_selfcheck_key = key
+                except Exception:  # noqa: BLE001 - 自检失败不能带掉监听
+                    LOG.exception("群链路自检失败")
+                await asyncio.sleep(60)
 
         async def _handle_push(self, request):
             from aiohttp import web
@@ -653,7 +692,8 @@ def run(settings: Settings) -> None:
             LOG.info("QQ C2C 监听已启动；等待用户 %s 发消息", settings.qq_allowed_openid or "（未限制）")
             LOG.info(
                 "QQ 群监听已启用：%s（群里任何人说话都收）",
-                ("锁定 " + settings.qq_group_id) if settings.qq_group_id else "首次收到群消息时自动锁定",
+                ("锁定 " + self.group.group_openid)
+                if self.group.group_openid else "首次收到群消息时自动锁定",
             )
             if settings.qq_batch_quiet > 0:
                 LOG.info(
@@ -664,6 +704,10 @@ def run(settings: Settings) -> None:
                 )
             else:
                 LOG.info("回复节奏：单聊、群消息都每条即时回（QQBOT_BATCH_QUIET=0）")
+            LOG.info(
+                "群链路自检：GET http://127.0.0.1:%d/health（health.json=%s）",
+                settings.qq_push_port, settings.qq_health_file,
+            )
             if cloud.enabled:
                 LOG.info("聊天记录同步：%s（FTP 兜底 %s）", settings.cloud_url, settings.cloud_ftp_host)
                 try:
@@ -675,6 +719,9 @@ def run(settings: Settings) -> None:
             else:
                 LOG.info("未配置云端同步（QQBOT_CLOUD_URL / QQBOT_CLOUD_KEY）")
             await self._start_push_server()
+            self.group.self_check()
+            if self._selfcheck_task is None:
+                self._selfcheck_task = asyncio.create_task(self._selfcheck_loop())
 
         async def on_c2c_message_create(self, message: C2CMessage):
             author = _author_openid(message)

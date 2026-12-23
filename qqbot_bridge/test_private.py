@@ -29,6 +29,10 @@ def settings(tmp: str) -> Settings:
         qq_private_image_dir=Path(tmp) / "images",
         cloud_url="",
         cloud_key="",
+        qq_group_state=Path(tmp) / "state.json",
+        qq_health_file=Path(tmp) / "health.json",
+        qq_group_images=False,
+        qq_group_profiles=False,
         qq_reply_timeout=30.0,
         qq_chunk_size=200,
     )

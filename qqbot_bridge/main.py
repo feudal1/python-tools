@@ -2,15 +2,31 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from .cloudlog import CloudLog, render_html
 from .config import Settings, load_local_env
-from .harnesses import dispatch, format_reply
+from .harnesses import _buddy_health_url, dispatch, format_reply
+from .health import format_selfcheck, load_health
 from .screenshot import capture_screen, new_screenshot_path
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _probe_json(url: str, timeout: float = 2.0) -> dict | None:
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with _OPENER.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _cloud(settings: Settings) -> CloudLog:
@@ -41,13 +57,21 @@ def doctor(settings: Settings) -> int:
     print(f"  QQ 群: {'锁定 ' + settings.qq_group_id if settings.qq_group_id else '首次收到群消息自动锁定'}")
     print(f"  群主 openid: {', '.join(settings.qq_group_owner_openids) or '按 member_role=owner 自动认'}")
     print(f"  群状态文件: {settings.qq_group_state}")
+    print(f"  群健康自检文件: {settings.qq_health_file}")
     print(f"  群兜底模型口: {settings.qq_plain_url}")
     if settings.qq_batch_quiet > 0:
-        print(f"  回复节奏: 私聊每条即时回；群消息安静 {int(settings.qq_batch_quiet)} 秒后一起回一条")
+        direct = (
+            "群主/@机器人/@群主点名不等窗口立即回"
+            if settings.qq_batch_direct_now else "所有群消息都等安静窗口"
+        )
+        print(f"  回复节奏: 私聊每条即时回；{direct}；其它群友安静 "
+              f"{int(settings.qq_batch_quiet)} 秒后合并回一条")
     else:
         print("  回复节奏: 私聊、群消息都每条即时回（QQBOT_BATCH_QUIET=0）")
     print(f"  私聊异步回传口: http://127.0.0.1:{settings.qq_push_port}/push"
           "（game-buddy 的 qq_push_url 要一致）")
+    print(f"  群链路健康口: http://127.0.0.1:{settings.qq_push_port}/health"
+          "（自检命令: python -m qqbot_bridge selfcheck）")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")
@@ -67,6 +91,36 @@ async def dry_run(settings: Settings, text: str) -> int:
     results = await dispatch(settings, text, screenshot)
     print(format_reply(results))
     return 0 if any(item.ok for item in results) else 1
+
+
+def selfcheck(settings: Settings) -> int:
+    """群消息收发链路自检：优先读 8795 /health，失败退回 health.json。"""
+    url = f"http://127.0.0.1:{settings.qq_push_port}/health"
+    live = _probe_json(url)
+    if live is not None:
+        snapshot = live
+        source = url
+    else:
+        snapshot = load_health(settings.qq_health_file)
+        source = str(settings.qq_health_file)
+        if snapshot:
+            snapshot = dict(snapshot)
+            warnings = list(snapshot.get("warnings") or [])
+            msg = f"回传口 {url} 不可达（进程可能没在跑/没监听）"
+            if msg not in warnings:
+                warnings.insert(0, msg)
+            snapshot["warnings"] = warnings
+            snapshot["status"] = "error"
+            snapshot["ok"] = False
+        else:
+            print(f"群链路自检失败：{url} 不可达，且没有健康记录 {settings.qq_health_file}")
+            return 1
+    print(f"数据来源：{source}")
+    print(format_selfcheck(snapshot))
+    buddy_ok = _probe_json(_buddy_health_url(settings)) is not None
+    print(f"陪玩 8797：{'在线' if buddy_ok else '不在线（收到消息会经 chat-proxy 自动拉起）'}")
+    status = str(snapshot.get("status") or "unknown")
+    return 0 if status == "ok" else (2 if status == "warn" else 1)
 
 
 def history(settings: Settings, limit: int, html_path: str) -> int:
@@ -101,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="QQ C2C → 截图 → GLM/Codex harness bridge")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor", help="检查本地配置和依赖")
+    sub.add_parser("selfcheck", help="检查 QQ 群消息收发链路健康状态（读 8795 /health 与 health.json）")
     dry = sub.add_parser("dry-run", help="不连接 QQ，截屏并测试 harness")
     dry.add_argument("text")
     sub.add_parser("start", help="启动 QQ C2C 监听")
@@ -111,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     if args.command == "doctor":
         return doctor(settings)
+    if args.command == "selfcheck":
+        return selfcheck(settings)
     if args.command == "dry-run":
         return asyncio.run(dry_run(settings, args.text))
     if args.command == "history":

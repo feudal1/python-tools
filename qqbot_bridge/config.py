@@ -9,6 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MY_PYTHON_ROOT = REPO_ROOT / "my_python"
 DEFAULT_SCREENSHOT_DIR = Path(r"E:\my_data\qqbot_screenshots")
 DEFAULT_GROUP_STATE = Path(r"E:\my_data\qqbot_group\state.json")
+DEFAULT_HEALTH_FILE = Path(r"E:\my_data\qqbot_group\health.json")
 DEFAULT_GROUP_IMAGE_DIR = Path(r"E:\my_data\ai_memory\images\qqgroup")
 DEFAULT_PRIVATE_IMAGE_DIR = Path(r"E:\my_data\ai_memory\images\qqprivate")
 DEFAULT_ZCODE_CLI = Path(r"D:\zcode\resources\glm\zcode.cjs")
@@ -90,6 +91,7 @@ class Settings:
     qq_group_max_age: float
     qq_group_images: bool
     qq_group_state: Path
+    qq_health_file: Path
     qq_group_image_dir: Path
     qq_private_images: bool
     qq_private_image_dir: Path
@@ -164,6 +166,7 @@ class Settings:
             qq_group_max_age=max(60.0, _env_float("QQBOT_GROUP_MAX_AGE", 600.0)),
             qq_group_images=_env_bool("QQBOT_GROUP_IMAGES", True),
             qq_group_state=Path(_env("QQBOT_GROUP_STATE", str(DEFAULT_GROUP_STATE))),
+            qq_health_file=Path(_env("QQBOT_HEALTH_FILE", str(DEFAULT_HEALTH_FILE))),
             qq_group_image_dir=Path(
                 _env("QQBOT_GROUP_IMAGE_DIR", str(DEFAULT_GROUP_IMAGE_DIR))
             ),
