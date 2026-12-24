@@ -12,6 +12,7 @@ from qqbot_bridge.batch import Pending
 from qqbot_bridge.config import Settings
 from qqbot_bridge.group import (
     GroupBridge,
+    GroupReply,
     parse_event,
     plain_text,
     should_reply,
@@ -393,6 +394,126 @@ class BridgeTests(unittest.TestCase):
                 bridge._ask_buddy("hi", [])
             self.assertNotIn("reply_ctx", captured["body"])
 
+    def test_ask_buddy_reads_segments_for_group_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GroupBridge(settings(tmp), None)
+
+            class Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return json.dumps({
+                        "ok": True,
+                        "reply": "在的",
+                        "ja": "",
+                        "segments": [
+                            {"zh": "在的", "ja": "はい"},
+                            {"zh": "今天也好热", "ja": "今日も暑いですね"},
+                        ],
+                    }, ensure_ascii=False).encode("utf-8")
+
+            with mock.patch("qqbot_bridge.group.urllib.request.urlopen",
+                            lambda req, timeout=0: Resp()):
+                reply = bridge._ask_buddy("hi", [])
+            self.assertIsInstance(reply, GroupReply)
+            self.assertEqual(reply, "在的")
+            self.assertEqual(reply.voice_lines, ["はい", "今日も暑いですね"])
+
+    def test_group_reply_sends_voice_then_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent_text = []
+            sent_voice = []
+            made = []
+            bridge = GroupBridge(settings(tmp), None, None, None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent_text.append((group_openid, msg_id, content, seq))
+
+            async def send_voice(group_openid, msg_id, path, seq):
+                sent_voice.append((group_openid, msg_id, path, seq))
+
+            bridge._send = send
+            bridge._send_voice = send_voice
+            bridge._make_voice = lambda lines: (made.append(lines), str(Path(tmp) / "v.silk"))[1]
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: GroupReply(
+                "在的", ["はい"])
+            asyncio.run(bridge.on_event(payload(mid="v1", role="owner", member=OWNER)))
+            self.assertEqual(made, [["はい"]])
+            self.assertEqual(sent_voice, [(GROUP, "v1", str(Path(tmp) / "v.silk"), 1)])
+            self.assertEqual(sent_text, [(GROUP, "v1", "在的", 2)])
+            self.assertEqual(bridge._seq_used["v1"], 2)
+            snap = bridge.health_snapshot()
+            self.assertTrue(snap["lastReplyOk"])
+            self.assertEqual(snap["lastReplyParts"], 2)
+
+    def test_group_voice_failure_falls_back_to_text_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent_text = []
+            bridge = GroupBridge(settings(tmp), None, None, None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent_text.append((group_openid, msg_id, content, seq))
+
+            async def send_voice(*_a):
+                raise RuntimeError("voice upload failed")
+
+            bridge._send = send
+            bridge._send_voice = send_voice
+            bridge._make_voice = lambda lines: str(Path(tmp) / "v.silk")
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: GroupReply(
+                "在的", ["はい"])
+            asyncio.run(bridge.on_event(payload(mid="v2", role="owner", member=OWNER)))
+            self.assertEqual(sent_text, [(GROUP, "v2", "在的", 1)])
+            self.assertEqual(bridge._seq_used["v2"], 1)
+            snap = bridge.health_snapshot()
+            self.assertTrue(snap["lastReplyOk"])
+
+    def test_group_passive_reply_skips_duplicate_seq(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None, None, None)
+
+            async def send(group_openid, msg_id, content, seq):
+                if seq == 1:
+                    raise RuntimeError("消息被去重，请检查请求msgseq")
+                sent.append((msg_id, seq))
+
+            bridge._send = send
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: "在"
+            asyncio.run(bridge.on_event(payload(mid="dup1", role="owner", member=OWNER)))
+            self.assertEqual(sent, [("dup1", 2)])
+            self.assertEqual(bridge._seq_used["dup1"], 2)
+
+    def test_push_reply_sends_voice_with_passive_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent_text = []
+            sent_voice = []
+            bridge = GroupBridge(settings(tmp), None, None, None)
+
+            async def send(group_openid, msg_id, content, seq):
+                sent_text.append((group_openid, msg_id, content, seq))
+
+            async def send_voice(group_openid, msg_id, path, seq):
+                sent_voice.append((group_openid, msg_id, path, seq))
+
+            bridge._send = send
+            bridge._send_voice = send_voice
+            bridge.group_openid = GROUP
+            bridge._last_msg_id = "last1"
+            bridge._last_msg_at = time.time()
+            bridge._seq_used["m1"] = 5
+            bridge._make_voice = lambda lines: str(Path(tmp) / "pv.silk")
+            result = asyncio.run(bridge.push_reply(
+                GROUP, "m1", "补一句", voice_lines=["はい"]))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["voice"])
+            self.assertEqual(sent_voice[-1], (GROUP, "last1", str(Path(tmp) / "pv.silk"), 1))
+            self.assertEqual(sent_text[-1], (GROUP, "last1", "补一句", 2))
+
     def test_last_user_message_tracked_for_push_anchor(self):
         with tempfile.TemporaryDirectory() as tmp:
             sent = []
@@ -621,6 +742,37 @@ class MediaUploadTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             asyncio.run(qqbot_bot.send_group_image(
                 FakeApi(), GROUP, "m1", "definitely-missing.png", 1))
+
+    def test_send_group_voice_uploads_file_type_3_and_posts_media(self):
+        from qqbot_bridge import bot as qqbot_bot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            silk = Path(tmp) / "mari.silk"
+            raw = b"\x02#!SILK_V3" + b"x" * 40
+            silk.write_bytes(raw)
+            calls = {}
+
+            class FakeHttp:
+                async def request(self, route, **kwargs):
+                    calls["upload"] = kwargs
+                    return {"file_info": "VOICEINFO"}
+
+            class FakeApi:
+                _http = FakeHttp()
+
+                async def post_group_message(self, **kwargs):
+                    calls["message"] = kwargs
+
+            asyncio.run(qqbot_bot.send_group_voice(FakeApi(), GROUP, "m1", str(silk), 2))
+            upload = calls["upload"]["json"]
+            self.assertEqual(upload["file_type"], 3)
+            self.assertEqual(upload["file_name"], "mari.silk")
+            self.assertEqual(upload["file_data"], base64.b64encode(raw).decode("ascii"))
+            message = calls["message"]
+            self.assertEqual(message["msg_type"], 7)
+            self.assertEqual(message["media"], {"file_info": "VOICEINFO"})
+            self.assertEqual(message["msg_id"], "m1")
+            self.assertEqual(message["msg_seq"], 2)
 
 
 class BatchTests(unittest.TestCase):

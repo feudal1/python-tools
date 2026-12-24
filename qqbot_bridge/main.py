@@ -72,6 +72,10 @@ def doctor(settings: Settings) -> int:
           "（game-buddy 的 qq_push_url 要一致）")
     print(f"  群链路健康口: http://127.0.0.1:{settings.qq_push_port}/health"
           "（自检命令: python -m qqbot_bridge selfcheck）")
+    print(f"  群语音消息: {'开' if settings.qq_group_voice else '关'}"
+          f"（{'语音+中文文字' if settings.qq_group_voice_text else '只发语音'}"
+          f"，TTS={settings.qq_tts_url or '读 game-buddy config'}，"
+          f"目录={settings.qq_voice_dir}）")
     try:
         import botpy  # noqa: F401
         print("  QQ Bot SDK: 已安装")

@@ -66,6 +66,33 @@ GROUP_MAX_PASSIVE = 5
 PASSIVE_WINDOW = 60 * 60
 
 
+class GroupReply(str):
+    """群回复文本（str 子类，兼容旧调用/测试）+ 日语朗读行（用于合成群语音）。"""
+
+    def __new__(cls, text: str, voice_lines: list[str] | None = None):
+        obj = super().__new__(cls, str(text or ""))
+        obj.voice_lines = [str(x).strip() for x in (voice_lines or []) if str(x).strip()]
+        return obj
+
+
+def parse_buddy_reply(result: dict) -> GroupReply:
+    """从陪玩 ``/api/chat`` 响应里取中文回复 + 各段日语朗读行。"""
+    text = str(result.get("reply") or "").strip()
+    voice_lines: list[str] = []
+    segments = result.get("segments")
+    if isinstance(segments, list):
+        for seg in segments:
+            if isinstance(seg, dict):
+                ja = str(seg.get("ja") or "").strip()
+                if ja:
+                    voice_lines.append(ja)
+    if not voice_lines:
+        ja = str(result.get("ja") or "").strip()
+        if ja:
+            voice_lines = [ja]
+    return GroupReply(text, voice_lines)
+
+
 def _attachment_value(item, key: str) -> str:
     if isinstance(item, dict):
         return str(item.get(key) or "")
@@ -300,10 +327,11 @@ class GroupBridge:
     ``send`` 是 async 可调用：``send(group_openid, msg_id, content, seq)``。
     """
 
-    def __init__(self, settings: Settings, send, send_image=None):
+    def __init__(self, settings: Settings, send, send_image=None, send_voice=None):
         self.settings = settings
         self._send = send
         self._send_image = send_image
+        self._send_voice = send_voice
         self._lock = asyncio.Lock()
         self._seen: dict[str, float] = {}
         self._recent: deque[str] = deque(maxlen=max(0, settings.qq_group_context))
@@ -496,6 +524,17 @@ class GroupBridge:
     async def _flush_batch(self, group_openid: str, items: list[Pending]) -> None:
         await self._reply_batch(group_openid, items)
 
+    def _make_voice(self, voice_lines: list[str]) -> str:
+        if not self.settings.qq_group_voice or not voice_lines or self._send_voice is None:
+            return ""
+        try:
+            from .voice import synthesize_voice
+
+            return str(synthesize_voice(voice_lines, self.settings) or "")
+        except Exception as exc:  # noqa: BLE001 - 合成失败退回文字，不影响群回复
+            LOG.warning("群语音合成失败（退回文字）：%s", exc)
+            return ""
+
     async def _reply_batch(self, group_openid: str, items: list[Pending]) -> None:
         if not items:
             return
@@ -513,15 +552,30 @@ class GroupBridge:
             LOG.info("群消息已派后台任务，中途不回，完成后由 /push 回传（攒了 %d 条）",
                      len(items))
             return
-        if not reply:
+        text = str(reply or "").strip()
+        voice_lines = [
+            str(x).strip() for x in (getattr(reply, "voice_lines", None) or [])
+            if str(x).strip()
+        ]
+        if not text and not voice_lines:
             self.health.mark_reply(
                 False, error="empty reply",
                 latency_ms=int((time.time() - started) * 1000),
             )
             self._update_pending_health()
             return
+        voice_path = ""
+        if voice_lines and self.settings.qq_group_voice and self._send_voice is not None:
+            voice_path = await asyncio.to_thread(self._make_voice, voice_lines)
+        if not text and not voice_path:
+            self.health.mark_reply(
+                False, error="voice synth failed and empty text",
+                latency_ms=int((time.time() - started) * 1000),
+            )
+            self._update_pending_health()
+            return
         async with self._seq_lock:
-            result = await self._send_passive(group_openid, anchor, reply)
+            result = await self._send_passive_reply(group_openid, anchor, text, voice_path)
         parts = int(result.get("parts") or 0)
         ok = bool(result.get("ok")) and parts > 0
         error = str(result.get("error") or "")
@@ -535,14 +589,63 @@ class GroupBridge:
         if not ok:
             LOG.warning("群回复发送失败（msg_id=%s）：%s", anchor, error)
         self._recent.extend(lines)
-        self._recent.append(f"玛丽：{reply[:160]}")
+        if text:
+            self._recent.append(f"玛丽：{text[:160]}")
         people = {it.who for it in items}
-        LOG.info("群消息已回（攒了 %d 条/共 %d 段，%s）：%s",
-                 len(items), parts, "、".join(sorted(people)), reply[:60])
+        LOG.info("群消息已回（攒了 %d 条/共 %d 段%s，%s）：%s",
+                 len(items), parts, "，含语音" if result.get("voice") else "",
+                 "、".join(sorted(people)), (text or "（语音）")[:60])
 
     def _remaining_seq(self, msg_id: str) -> int:
         used = int(self._seq_used.get(msg_id, 0))
         return max(0, GROUP_MAX_PASSIVE - used)
+
+    async def _send_passive_reply(self, group_openid: str, msg_id: str, text: str,
+                                  voice_path: str = "") -> dict:
+        """被动回复：先发语音（日语 SILK），再按额度发中文文字；语音失败只发文字。"""
+        used = int(self._seq_used.get(msg_id, 0))
+        remaining = max(0, GROUP_MAX_PASSIVE - used)
+        if remaining <= 0:
+            return {"ok": False, "error": "passive reply quota exhausted",
+                    "passive": True, "parts": 0, "msg_id": msg_id, "voice": False}
+        seq = used
+        parts = 0
+        voice_sent = False
+        if voice_path and remaining > 0 and self._send_voice is not None:
+            seq += 1
+            try:
+                await self._send_voice(group_openid, msg_id, voice_path, seq)
+            except Exception as exc:  # noqa: BLE001 - 语音失败不丢文字
+                LOG.warning("群语音被动回复发送失败（msg_id=%s，第 %d 段）：%s",
+                            msg_id, seq, exc)
+                seq -= 1
+            else:
+                self._seq_used[msg_id] = seq
+                parts += 1
+                remaining -= 1
+                voice_sent = True
+        text = (text or "").strip()
+        text_error = ""
+        if text and remaining > 0 and (
+                not voice_sent or self.settings.qq_group_voice_text):
+            text_result = await self._send_passive(group_openid, msg_id, text)
+            parts += int(text_result.get("parts") or 0)
+            text_error = str(text_result.get("error") or "")
+            ok = bool(text_result.get("ok")) or parts > 0
+        else:
+            ok = parts > 0
+        if not ok and not text_error:
+            text_error = "empty reply"
+        return {
+            "ok": ok,
+            "passive": True,
+            "parts": parts,
+            "msg_id": msg_id,
+            "seq_start": used + 1,
+            "seq_end": int(self._seq_used.get(msg_id, seq)),
+            "voice": voice_sent,
+            "error": "" if ok else text_error,
+        }
 
     async def _send_passive(self, group_openid: str, msg_id: str, text: str) -> dict:
         """按 msg_id 记账发被动回复：seq 接着已用次数递增，一条消息最多 5 次。"""
@@ -556,15 +659,24 @@ class GroupBridge:
             return {"ok": False, "error": "empty text", "passive": True, "parts": 0}
         seq = used
         parts = 0
-        for chunk in chunks:
+        idx = 0
+        while idx < len(chunks) and seq < GROUP_MAX_PASSIVE:
+            chunk = chunks[idx]
             seq += 1
             try:
                 await self._send(group_openid, msg_id, chunk, seq)
             except Exception as exc:  # noqa: BLE001 - 回复失败只记日志，别把监听带掉
+                msg = str(exc)
+                if "去重" in msg or "duplicate" in msg.lower():
+                    # 桥重启后本地 msg_seq 记账清零，原序号已被 QQ 用过：跳过去用下一个
+                    LOG.warning("群被动回复 msg_seq %d 被去重，改用下一个序号（msg_id=%s）",
+                                seq, msg_id)
+                    self._seq_used[msg_id] = seq
+                    continue
                 LOG.warning("群被动回复发送失败（msg_id=%s，第 %d 段）：%s", msg_id, seq, exc)
                 return {
                     "ok": False,
-                    "error": str(exc),
+                    "error": msg,
                     "passive": True,
                     "parts": parts,
                     "msg_id": msg_id,
@@ -572,6 +684,16 @@ class GroupBridge:
                 }
             self._seq_used[msg_id] = seq
             parts += 1
+            idx += 1
+        if idx < len(chunks):
+            return {
+                "ok": False,
+                "error": "passive reply quota exhausted",
+                "passive": True,
+                "parts": parts,
+                "msg_id": msg_id,
+                "seq": seq,
+            }
         return {
             "ok": True,
             "passive": True,
@@ -639,10 +761,12 @@ class GroupBridge:
             LOG.info("QQ群表情包已发（主动消息）：%s", Path(image_path).name)
             return {"ok": True, "passive": False, "msg_id": "", "seq": 0}
 
-    async def push_reply(self, group_openid: str, msg_id: str, text: str) -> dict:
+    async def push_reply(self, group_openid: str, msg_id: str, text: str,
+                         voice_lines: list[str] | None = None) -> dict:
         """game-buddy 异步结果回传：优先被动回复，其次最近用户消息，最后主动消息。"""
         text = (text or "").strip()
-        if not text:
+        lines = [str(x).strip() for x in (voice_lines or []) if str(x).strip()]
+        if not text and not lines:
             return {"ok": False, "error": "empty text"}
         group_openid = (group_openid or "").strip()
         if self.group_openid and group_openid and group_openid != self.group_openid:
@@ -651,15 +775,23 @@ class GroupBridge:
             group_openid = self.group_openid
         if not group_openid:
             return {"ok": False, "error": "group_openid required"}
+        voice_path = ""
+        if lines and self.settings.qq_group_voice and self._send_voice is not None:
+            voice_path = await asyncio.to_thread(self._make_voice, lines)
+        if not text and not voice_path:
+            return {"ok": False, "error": "empty text"}
         msg_id = (msg_id or "").strip()
         async with self._seq_lock:
             anchor = self._passive_anchor(msg_id)
             if anchor:
-                result = await self._send_passive(group_openid, anchor, text)
+                result = await self._send_passive_reply(group_openid, anchor, text, voice_path)
                 if result.get("ok"):
-                    self.health.mark_push(True, kind="text")
-                    LOG.info("群回传（被动回复 %d 段，msg_id=%s，seq %s..%s）",
-                             result.get("parts", 0), anchor,
+                    kind = "voice" if result.get("voice") else "text"
+                    self.health.mark_push(True, kind=kind)
+                    LOG.info("群回传（被动回复 %d 段%s，msg_id=%s，seq %s..%s）",
+                             result.get("parts", 0),
+                             "，含语音" if result.get("voice") else "",
+                             anchor,
                              result.get("seq_start"), result.get("seq_end"))
                 else:
                     self.health.mark_push(
@@ -667,16 +799,32 @@ class GroupBridge:
                 return result
 
             # 没有可用被动回复锚点：发一条主动消息（群 msg_id 为空时不带 msg_id/msg_seq）
-            part = split_chunks(text, min(self.settings.qq_chunk_size, 900), limit=1)[0]
-            try:
-                await self._send(group_openid, "", part, 0)
-            except Exception as exc:  # noqa: BLE001
-                LOG.warning("群主动消息发送失败：%s", exc)
-                self.health.mark_push(False, error=str(exc), kind="text")
-                return {"ok": False, "error": str(exc), "passive": False, "parts": 0}
-            self.health.mark_push(True, kind="text")
-            LOG.info("群回传（主动消息）：%s", part[:60])
-            return {"ok": True, "passive": False, "parts": 1, "msg_id": "", "seq": 0}
+            voice_sent = False
+            if voice_path and self._send_voice is not None:
+                try:
+                    await self._send_voice(group_openid, "", voice_path, 0)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("群主动语音发送失败：%s", exc)
+                else:
+                    voice_sent = True
+            if text and (not voice_sent or self.settings.qq_group_voice_text):
+                part = split_chunks(text, min(self.settings.qq_chunk_size, 900), limit=1)[0]
+                try:
+                    await self._send(group_openid, "", part, 0)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("群主动消息发送失败：%s", exc)
+                    self.health.mark_push(False, error=str(exc), kind="text")
+                    return {"ok": False, "error": str(exc), "passive": False, "parts": 0}
+                self.health.mark_push(True, kind="text")
+                LOG.info("群回传（主动消息）：%s", part[:60])
+                return {"ok": True, "passive": False, "parts": 1, "msg_id": "", "seq": 0,
+                        "voice": voice_sent}
+            if voice_sent:
+                self.health.mark_push(True, kind="voice")
+                LOG.info("群回传（主动语音消息）：%s", Path(voice_path).name)
+                return {"ok": True, "passive": False, "parts": 1, "msg_id": "", "seq": 0,
+                        "voice": True}
+            return {"ok": False, "error": "empty text", "passive": False, "parts": 0}
 
     async def _answer(self, items: list[Pending], reply_ctx: dict | None = None) -> str | None:
         images: list[str] = []
@@ -765,7 +913,7 @@ class GroupBridge:
             # 中途确认静默：等后台任务完成通知经 /push 发回群。
             LOG.info("群消息已派后台任务，中途不回，完成后由 /push 回传")
             return None
-        return str(result.get("reply") or "").strip()
+        return parse_buddy_reply(result)
 
     def _ask_plain(self, prompt: str, images: list[str] | None = None) -> str:
         user_content: object = prompt

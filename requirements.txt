@@ -41,6 +41,8 @@ qq-botpy>=1.2.1
 
 # --- 语音（game_buddy / ptools.tts）---
 edge-tts>=6.1.0
+# QQ 群语音 SILK 编码（qqbot_bridge/voice.py）
+pilk>=0.2.4
 
 # --- 搜索 ---
 duckduckgo-search>=6.0.0

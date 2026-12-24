@@ -168,6 +168,42 @@ async def send_group_image(api, group_openid: str, msg_id: str,
     await api.post_group_message(**kwargs)
 
 
+async def send_group_voice(api, group_openid: str, msg_id: str,
+                           voice_path: str, seq: int) -> None:
+    """上传 SILK 语音并用媒体消息（msg_type=7，file_type=3）发到群。"""
+    path = Path(str(voice_path or ""))
+    if not path.is_file():
+        raise RuntimeError(f"语音文件不存在：{path}")
+    if path.suffix.lower() != ".silk":
+        raise RuntimeError(f"QQ 群语音只支持 silk：{path.name}")
+    raw = path.read_bytes()
+    if not raw:
+        raise RuntimeError("语音是空文件")
+    if len(raw) > 5 * 1024 * 1024:
+        raise RuntimeError(f"语音太大（{len(raw)} 字节，QQ 群二进制直传上限 5MB）")
+    from botpy.http import Route
+
+    media = await api._http.request(
+        Route("POST", "/v2/groups/{group_openid}/files", group_openid=group_openid),
+        json={
+            "file_type": 3,
+            "file_name": path.name,
+            "file_data": base64.b64encode(raw).decode("ascii"),
+        },
+    )
+    file_info = str((media or {}).get("file_info") or "")
+    if not file_info:
+        raise RuntimeError(f"上传语音没拿到 file_info：{str(media)[:120]}")
+    kwargs = {
+        "group_openid": group_openid,
+        "msg_type": 7,
+        "media": {"file_info": file_info},
+    }
+    if msg_id:
+        kwargs.update(msg_id=msg_id, msg_seq=seq)
+    await api.post_group_message(**kwargs)
+
+
 C2C_IMAGE_EXTS = (".png", ".jpg", ".jpeg")
 # 单聊富媒体二进制直传上限 5M；超过走官方分片上传（upload_prepare + PUT + part_finish + 合并）。
 C2C_DIRECT_UPLOAD_LIMIT = 5 * 1024 * 1024
@@ -376,7 +412,8 @@ def run(settings: Settings) -> None:
             super().__init__(intents=botpy.Intents(public_messages=True))
             self.busy = asyncio.Lock()
             # 群消息：任何人说话都回（group.py，2026-12-18）；普通群消息攒 5 分钟再一起回
-            self.group = GroupBridge(settings, self._send_group, self._send_group_image)
+            self.group = GroupBridge(
+                settings, self._send_group, self._send_group_image, self._send_group_voice)
             # 单聊不攒：收到就立刻处理（2026-12-15 用户要求「qq 私聊即时处理」）
             self._c2c_seq: dict[str, int] = {}   # msg_id 已用掉几个被动回复 msg_seq
             self._c2c_seen: dict[str, float] = {}  # msg_id 收到时间（被动回复 60 分钟窗口）
@@ -402,6 +439,10 @@ def run(settings: Settings) -> None:
         async def _send_group_image(self, group_openid: str, msg_id: str,
                                     image_path: str, seq: int) -> None:
             await send_group_image(self.api, group_openid, msg_id, image_path, seq)
+
+        async def _send_group_voice(self, group_openid: str, msg_id: str,
+                                    voice_path: str, seq: int) -> None:
+            await send_group_voice(self.api, group_openid, msg_id, voice_path, seq)
 
         async def on_group_raw(self, payload):
             try:
@@ -542,6 +583,7 @@ def run(settings: Settings) -> None:
             openid = str(data.get("openid") or "").strip()
             msg_id = str(data.get("msg_id") or "").strip()
             text = str(data.get("text") or "").strip()
+            ja = str(data.get("ja") or "").strip()
             image_path = str(data.get("image_path") or "").strip()
             video_path = str(data.get("video_path") or "").strip()
             file_path = str(data.get("file_path") or "").strip()
@@ -550,9 +592,9 @@ def run(settings: Settings) -> None:
             if not openid and not group_openid:
                 return web.json_response(
                     {"ok": False, "error": "openid/group_openid required"}, status=400)
-            if not text and not media_path:
+            if not text and not media_path and not ja:
                 return web.json_response(
-                    {"ok": False, "error": "text or image_path/video_path/file_path required"},
+                    {"ok": False, "error": "text or ja or image_path/video_path/file_path required"},
                     status=400)
             if group_openid:
                 if media_path and not image_path:
@@ -566,7 +608,9 @@ def run(settings: Settings) -> None:
                             await asyncio.to_thread(
                                 publish_chat_lite_image, settings, image_path, text)
                     else:
-                        result = await self.group.push_reply(group_openid, msg_id, text)
+                        voice_lines = [ja] if ja else None
+                        result = await self.group.push_reply(
+                            group_openid, msg_id, text, voice_lines=voice_lines)
                 except Exception as exc:  # noqa: BLE001
                     LOG.exception("QQ 群异步回传失败")
                     return web.json_response({"ok": False, "error": str(exc)}, status=500)

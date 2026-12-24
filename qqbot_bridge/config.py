@@ -104,6 +104,12 @@ class Settings:
     qq_plain_provider: str
     qq_plain_config: str
     chat_lite_history_url: str
+    qq_group_voice: bool = True
+    qq_group_voice_text: bool = True
+    qq_tts_url: str = ""
+    qq_tts_preset: str = ""
+    qq_tts_timeout: float = 60.0
+    qq_voice_dir: Path = Path(r"E:\my_data\qqbot_group\voice")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -192,6 +198,16 @@ class Settings:
             chat_lite_history_url=_env(
                 "QQBOT_CHAT_LITE_HISTORY_URL",
                 _chat_lite_history_url(_env("QQBOT_PLAIN_URL", "http://127.0.0.1:8787/api/chat")),
+            ),
+            # 群回复语音消息（2026-12-24）：日语台词合成 SILK，以 QQ 群语音发出；
+            # 桌面 TTS 开关只管电脑/手机朗读，不影响群语音。
+            qq_group_voice=_env_bool("QQBOT_GROUP_VOICE", True),
+            qq_group_voice_text=_env_bool("QQBOT_GROUP_VOICE_TEXT", True),
+            qq_tts_url=_env("QQBOT_TTS_URL"),
+            qq_tts_preset=_env("QQBOT_TTS_PRESET"),
+            qq_tts_timeout=max(10.0, _env_float("QQBOT_TTS_TIMEOUT", 60.0)),
+            qq_voice_dir=Path(
+                _env("QQBOT_VOICE_DIR", r"E:\my_data\qqbot_group\voice")
             ),
         )
 
