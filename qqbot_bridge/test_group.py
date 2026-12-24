@@ -488,6 +488,24 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(sent, [("dup1", 2)])
             self.assertEqual(bridge._seq_used["dup1"], 2)
 
+    def test_group_voice_passive_reply_skips_duplicate_seq(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+            bridge = GroupBridge(settings(tmp), None, None, None)
+
+            async def send_voice(group_openid, msg_id, path, seq):
+                if seq == 1:
+                    raise RuntimeError("消息被去重，请检查请求msgseq")
+                sent.append((msg_id, seq))
+
+            bridge._send_voice = send_voice
+            bridge._make_voice = lambda lines: str(Path(tmp) / "v.silk")
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: GroupReply("", ["はい"])
+            item = Pending("小明", "在吗", "dup2")
+            asyncio.run(bridge._reply_batch(GROUP, [item]))
+            self.assertEqual(sent, [("dup2", 2)])
+            self.assertEqual(bridge._seq_used["dup2"], 2)
+
     def test_push_reply_sends_voice_with_passive_reply(self):
         with tempfile.TemporaryDirectory() as tmp:
             sent_text = []

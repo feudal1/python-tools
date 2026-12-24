@@ -612,18 +612,29 @@ class GroupBridge:
         parts = 0
         voice_sent = False
         if voice_path and remaining > 0 and self._send_voice is not None:
-            seq += 1
-            try:
-                await self._send_voice(group_openid, msg_id, voice_path, seq)
-            except Exception as exc:  # noqa: BLE001 - 语音失败不丢文字
-                LOG.warning("群语音被动回复发送失败（msg_id=%s，第 %d 段）：%s",
-                            msg_id, seq, exc)
-                seq -= 1
-            else:
-                self._seq_used[msg_id] = seq
-                parts += 1
-                remaining -= 1
-                voice_sent = True
+            while remaining > 0 and seq < GROUP_MAX_PASSIVE:
+                seq += 1
+                try:
+                    await self._send_voice(group_openid, msg_id, voice_path, seq)
+                except Exception as exc:  # noqa: BLE001 - 语音失败不丢文字
+                    msg = str(exc)
+                    if "去重" in msg or "duplicate" in msg.lower():
+                        # 桥重启后本地 msg_seq 记账清零，原序号已被 QQ 用过：跳下一个
+                        LOG.warning("群语音被动回复 msg_seq %d 被去重，改用下一个序号（msg_id=%s）",
+                                    seq, msg_id)
+                        self._seq_used[msg_id] = seq
+                        remaining -= 1
+                        continue
+                    LOG.warning("群语音被动回复发送失败（msg_id=%s，第 %d 段）：%s",
+                                msg_id, seq, exc)
+                    seq -= 1
+                    break
+                else:
+                    self._seq_used[msg_id] = seq
+                    parts += 1
+                    remaining -= 1
+                    voice_sent = True
+                    break
         text = (text or "").strip()
         text_error = ""
         if text and remaining > 0 and (
