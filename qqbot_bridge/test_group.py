@@ -491,7 +491,8 @@ class BridgeTests(unittest.TestCase):
     def test_group_voice_passive_reply_skips_duplicate_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
             sent = []
-            bridge = GroupBridge(settings(tmp), None, None, None)
+            cfg = dataclasses.replace(settings(tmp), qq_group_voice_text=False)
+            bridge = GroupBridge(cfg, None, None, None)
 
             async def send_voice(group_openid, msg_id, path, seq):
                 if seq == 1:
@@ -500,7 +501,7 @@ class BridgeTests(unittest.TestCase):
 
             bridge._send_voice = send_voice
             bridge._make_voice = lambda lines: str(Path(tmp) / "v.silk")
-            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: GroupReply("", ["はい"])
+            bridge._ask_buddy = lambda prompt, images, reply_ctx=None: GroupReply("在的", ["はい"])
             item = Pending("小明", "在吗", "dup2")
             asyncio.run(bridge._reply_batch(GROUP, [item]))
             self.assertEqual(sent, [("dup2", 2)])
